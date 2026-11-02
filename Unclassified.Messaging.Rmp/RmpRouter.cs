@@ -44,6 +44,12 @@ public class RmpRouter : IAsyncDisposable
 	protected Dictionary<string, ITopicBuffer> topicBuffers = [];
 
 	/// <summary>
+	/// Indicates whether the router is being disposed, so that no more topic buffers are returned.
+	/// Protected by locking <see cref="topicBuffers"/>.
+	/// </summary>
+	private bool isTopicBufferCreationStopped;
+
+	/// <summary>
 	/// A collection of topics that are known to exist. If an observer matches a registered topic
 	/// that does not yet have a topic buffer, the topic buffer will be created. This allows
 	/// storage-backed topic buffers to provide data before they were created due to a post request.
@@ -189,7 +195,16 @@ public class RmpRouter : IAsyncDisposable
 		if (serverTask != null)
 			await serverTask.ConfigureAwait(false);
 
-		Parallel.ForEach(topicBuffers.Values, topicBuffer => topicBuffer.Dispose());
+		// A post that had to wait for the lock can still be running on the thread pool and asks for
+		// a topic buffer now. From here on it gets none.
+		List<ITopicBuffer> disposingTopicBuffers;
+		lock (topicBuffers)
+		{
+			isTopicBufferCreationStopped = true;
+			disposingTopicBuffers = [.. topicBuffers.Values];
+			topicBuffers.Clear();
+		}
+		Parallel.ForEach(disposingTopicBuffers, topicBuffer => topicBuffer.Dispose());
 	}
 
 	#endregion Start/stop methods
@@ -1144,7 +1159,8 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="topic">The topic to post to.</param>
 	/// <param name="weak">Specifies that only non-default implementations should be created. If
 	///   the topic does not match a specialized topic buffer implementation, null is returned.</param>
-	/// <returns>A <see cref="ITopicBuffer"/> object.</returns>
+	/// <returns>A <see cref="ITopicBuffer"/> object, or null if there is none for a weak request or
+	///   the router is being disposed.</returns>
 	/// <remarks>
 	/// See the remarks of the <see cref="CreateTopicBuffer"/> method for an explanation of the
 	/// <paramref name="weak"/> parameter.
@@ -1153,6 +1169,9 @@ public class RmpRouter : IAsyncDisposable
 	{
 		lock (topicBuffers)
 		{
+			if (isTopicBufferCreationStopped)
+				return null;
+
 			if (!topicBuffers.TryGetValue(topic, out var topicBuffer))
 			{
 				topicBuffer = CreateTopicBuffer(topic, weak);
