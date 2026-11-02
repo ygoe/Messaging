@@ -1,0 +1,1019 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
+using Unclassified.Messaging.Abstractions;
+using Unclassified.Messaging.Implementations;
+using Unclassified.Messaging.Util;
+
+namespace Unclassified.Messaging.Infrastructure;
+
+/// <summary>
+/// Implements a messaging client and server and runs a connection.
+/// </summary>
+public class MessagingCore
+{
+	#region Private data
+
+	private readonly ClientContextFactory localClientContextFactory;
+
+	private readonly ISerializerFactory serializerFactory;
+
+	/// <summary>
+	/// A callback function that is called for each received request message.
+	/// </summary>
+	private readonly RequestHandler requestHandler;
+
+	/// <summary>
+	/// A callback function that is called for connection events.
+	/// </summary>
+	private readonly ConnectionHandler? connectionHandler;
+
+	private readonly Func<ClientContext, Task>? sendHandler;
+	private readonly Func<ClientContext, Task>? receiveHandler;
+
+	private readonly MessagingOptions? messagingOptions;
+	private readonly ILogger? logger;
+
+	/// <summary>
+	/// In a client instance, the connection.
+	/// </summary>
+	private ClientContext? localClientContext;
+
+	private bool isClient;
+
+	/// <summary>
+	/// The server listeners.
+	/// </summary>
+	private List<IConnectionListener>? serverListeners;
+
+	private int concurrentConnections;
+	private readonly Dictionary<string, int> concurrentClientConnections = [];
+
+	/// <summary>
+	/// Indicates whether <see cref="Stop"/> was called and no client reconnect attempts shall be
+	/// made or the server shall be stopped and all clients be disconnected.
+	/// </summary>
+	private readonly CancellationTokenSource stopCts = new();
+
+	private readonly int maxReceiveSize;
+
+	private readonly int reconnectMinDelayMs = 500;
+	private readonly int reconnectMaxDelayMs = 30000;
+	private readonly double reconnectDelayFactor = 1.2;
+	private readonly int reconnectResetAfterConnectionDurationMs = 0;
+	private int reconnectDelay;
+
+	/// <summary>
+	/// In a client instance, the Task source used for <see cref="ClientConnected"/>.
+	/// </summary>
+	private TaskCompletionSource clientConnectedTcs = new();
+
+	/// <summary>
+	/// In a server instance, the connected clients and per-connection data.
+	/// </summary>
+	private readonly Dictionary<IConnection, ClientContext> serverClients = [];
+
+	#endregion Private data
+
+	#region Constructors
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="MessagingCore"/> class.
+	/// </summary>
+	/// <param name="clientContextFactory">The factory for <see cref="ClientContext"/> instances.</param>
+	/// <param name="serializerFactory">The serializer factory.</param>
+	/// <param name="requestHandler">A callback function that is called for each received request message.</param>
+	/// <param name="connectionHandler">A callback function that is called for connection events.</param>
+	/// <param name="sendHandler">A callback function that is called whenever data was sent.</param>
+	/// <param name="receiveHandler">A callback function that is called whenever data was received.</param>
+	/// <param name="options">Options.</param>
+	/// <param name="logger">A logger instance.</param>
+	public MessagingCore(
+		ClientContextFactory clientContextFactory,
+		ISerializerFactory serializerFactory,
+		RequestHandler requestHandler,
+		ConnectionHandler? connectionHandler = null,
+		Func<ClientContext, Task>? sendHandler = null,
+		Func<ClientContext, Task>? receiveHandler = null,
+		MessagingOptions? options = null,
+		ILogger? logger = null)
+	{
+		localClientContextFactory = clientContextFactory;
+		this.serializerFactory = serializerFactory;
+		this.requestHandler = requestHandler;
+		this.connectionHandler = connectionHandler;
+		this.sendHandler = sendHandler;
+		this.receiveHandler = receiveHandler;
+		messagingOptions = options;
+		this.logger = logger;
+
+		if (options != null)
+		{
+			maxReceiveSize = Math.Max(0, options.MaxReceiveSize);
+			reconnectMinDelayMs = Math.Max(500, options.ReconnectMinDelayMs);
+			reconnectMaxDelayMs = Math.Max(reconnectMinDelayMs, options.ReconnectMaxDelayMs);
+			reconnectDelayFactor = Math.Clamp(options.ReconnectDelayFactor, 1, 100);
+			reconnectResetAfterConnectionDurationMs = Math.Max(0, options.ReconnectResetAfterConnectionDurationMs);
+		}
+	}
+
+	#endregion Constructors
+
+	#region Public members
+
+	/// <summary>
+	/// Gets a Task that completes when the client is connected to the server.
+	/// </summary>
+	/// <remarks>
+	/// During an open connection, this Task remains completed.
+	/// If the client was disconnected and is currently reconnecting, this can be awaited again.
+	/// </remarks>
+	public Task ClientConnected => clientConnectedTcs.Task;
+
+	/// <summary>
+	/// Returns a Task that completes when the handshake exchange is finished. This is only valid
+	/// for client instances. Server instances must use the task from the connection instead.
+	/// </summary>
+	/// <remarks>
+	/// Before sending messages over the connection in either direction, this Task must be awaited.
+	/// </remarks>
+	public Task ClientHandshakeComplete =>
+		localClientContext?.WhenHandshakeComplete ??
+		throw new InvalidOperationException("Client is not connected.");
+
+	/// <summary>
+	/// Connects to a server and runs the client connection. Reconnects infinitely until
+	/// <see cref="Stop"/> is called.
+	/// </summary>
+	/// <param name="connectionFactory">The connection factory.</param>
+	/// <returns>A Task that completes when the client has been stopped.</returns>
+	public async Task RunClient(IConnectionFactory connectionFactory)
+	{
+		isClient = true;
+		const int maxLogCount = 3;
+		int subsequentConnectErrorCount = 0;
+		int connIteration = 1;
+		Stopwatch connectionStopwatch = new();
+		reconnectDelay = reconnectMinDelayMs;
+
+		while (!stopCts.IsCancellationRequested)
+		{
+			if (subsequentConnectErrorCount == 0 &&
+				connectionStopwatch.ElapsedMilliseconds >= reconnectResetAfterConnectionDurationMs)
+			{
+				reconnectDelay = reconnectMinDelayMs;
+			}
+			if (connIteration > 1)
+			{
+				if (!await WaitBeforeReconnect().ConfigureAwait(false))
+					break;
+			}
+			connIteration++;
+
+			bool logException = true;
+			try
+			{
+				if (subsequentConnectErrorCount <= maxLogCount)
+				{
+					bool lastLog = subsequentConnectErrorCount == maxLogCount;
+					string lastMsg = lastLog ? " (last log message until success or stop)" : "";
+					logger?.LogDebug("Client connecting to {Target}" + lastMsg, connectionFactory.Target);
+				}
+				connectionStopwatch.Reset();
+				IConnection clientConnection;
+				try
+				{
+					clientConnection = await connectionFactory.CreateConnection(stopCts.Token).ConfigureAwait(false);
+				}
+				catch (SocketException ex)
+				when (ex.SocketErrorCode == SocketError.ConnectionRefused ||
+					ex.SocketErrorCode == SocketError.HostDown ||
+					ex.SocketErrorCode == SocketError.HostNotFound ||
+					ex.SocketErrorCode == SocketError.HostUnreachable ||
+					ex.SocketErrorCode == SocketError.NetworkDown ||
+					ex.SocketErrorCode == SocketError.NetworkUnreachable ||
+					ex.SocketErrorCode == SocketError.SystemNotReady ||
+					ex.SocketErrorCode == SocketError.TimedOut ||
+					ex.SocketErrorCode == SocketError.TryAgain)
+				{
+					logException = false;
+					throw;
+				}
+				if (messagingOptions == null || messagingOptions.SendBufferMaxSize > 0)
+				{
+					clientConnection = new BufferedConnection(clientConnection, messagingOptions, logger);
+				}
+				localClientContext = localClientContextFactory.Create(clientConnection, this);
+				localClientContext.HandshakeSerializer = serializerFactory.CreateHandshakeSerializer(localClientContext);
+				if (subsequentConnectErrorCount > maxLogCount)
+				{
+					// Log with higher priority to visibly resolve the "last" error message
+					logger?.LogInformation("Client connected to {Target}", connectionFactory.Target);
+				}
+				else
+				{
+					logger?.LogDebug("Client connected to {Target}", connectionFactory.Target);
+				}
+				connectionStopwatch.Start();
+				subsequentConnectErrorCount = 0;
+				clientConnectedTcs.TrySetResult();
+				bool success = await RunConnection(localClientContext).ConfigureAwait(false);
+				// Disconnected: allow waiting for the next connection
+				clientConnectedTcs = new TaskCompletionSource();
+				localClientContext = null;
+				logger?.LogDebug($"Client disconnected{(success ? "" : " (after error)")} from {{Target}}", connectionFactory.Target);
+			}
+			catch (Exception ex)
+			{
+				if (stopCts.IsCancellationRequested)
+					break;
+				subsequentConnectErrorCount++;
+				if (subsequentConnectErrorCount <= maxLogCount)
+				{
+					bool lastLog = subsequentConnectErrorCount == maxLogCount;
+					string lastMsg = lastLog ? " (Last log message until success or stop.)" : "";
+					if (logException)
+						logger?.LogError(ex, "Client connect to {Target} failed. {Message}" + lastMsg, connectionFactory.Target, ex.Message);
+					else
+						logger?.LogError("Client connect to {Target} failed. {Message}" + lastMsg, connectionFactory.Target, ex.Message);
+				}
+			}
+			connectionStopwatch.Stop();
+		}
+		logger?.LogDebug("Client stopped");
+		isClient = false;
+	}
+
+	private async Task<bool> WaitBeforeReconnect()
+	{
+		double factor = reconnectDelayFactor;
+		// Add a small random jitter to the delay factor to avoid many clients reconnecting
+		// synchronously all at once after a router outage:
+		// factor := factor^(1…1.5)
+		factor = Math.Pow(factor, Random.Shared.NextDouble() / 2 + 1);
+		reconnectDelay = Math.Min((int)Math.Round(reconnectDelay * factor), reconnectMaxDelayMs);
+
+		try
+		{
+			await Task.Delay(reconnectDelay, stopCts.Token).ConfigureAwait(false);
+			return true;
+		}
+		catch (OperationCanceledException) when (stopCts.IsCancellationRequested)
+		{
+			// Expected
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// Starts a server and runs each incoming client connection.
+	/// </summary>
+	/// <param name="listeners">The connection listeners.</param>
+	/// <returns>A Task that completes when the server has been stopped.</returns>
+	public async Task RunServer(IEnumerable<IConnectionListener> listeners)
+	{
+		serverListeners = listeners.ToList();
+		foreach (var listener in serverListeners)
+		{
+			try
+			{
+				listener.Start();
+			}
+			catch (Exception ex)
+			{
+				logger?.LogError(ex, "Server cannot start listening on {Address}", listener.LocalAddress);
+				throw;
+			}
+			logger?.LogDebug("Server listening on {Address}", listener.LocalAddress);
+		}
+
+		try
+		{
+			// Build an array of listener tasks
+			var tasks = serverListeners
+				.Select(l => l.AcceptConnection(stopCts.Token))
+				.ToArray();
+
+			while (!stopCts.IsCancellationRequested)
+			{
+				// Wait for the first listener to have a connection
+				var readyTask = await Task.WhenAny(tasks).ConfigureAwait(false);
+
+				var connection = await readyTask.ConfigureAwait(false);
+				Task.Run(async () =>
+				{
+					try
+					{
+						await RunServerConnection(connection).ConfigureAwait(false);
+					}
+					catch (Exception ex)
+					{
+						logger?.LogError(ex, "Error during connection. {Message}", ex.Message);
+					}
+				}).Forget(logger);
+
+				// Restart that listener to accept again, and repeat
+				int readyIndex = Array.IndexOf(tasks, readyTask);
+				tasks[readyIndex] = serverListeners[readyIndex].AcceptConnection(stopCts.Token);
+			}
+		}
+		catch (OperationCanceledException) when (stopCts.IsCancellationRequested)
+		{
+			// Expected
+		}
+		logger?.LogDebug("Server stopped");
+	}
+
+	/// <summary>
+	/// Runs an already open client connection as server.
+	/// </summary>
+	/// <param name="connection">The client connection.</param>
+	/// <param name="initializeClientContext">A delegate that initializes the new
+	///   <see cref="ClientContext"/> instance that is created for the
+	///   <paramref name="connection"/>.</param>
+	public async Task RunServerConnection(
+		IConnection connection,
+		Action<ClientContext>? initializeClientContext = null)
+	{
+		if (messagingOptions == null || messagingOptions.SendBufferMaxSize > 0)
+		{
+			connection = new BufferedConnection(connection, messagingOptions, logger);
+		}
+		var clientContext = localClientContextFactory.Create(connection, this);
+		initializeClientContext?.Invoke(clientContext);
+		clientContext.HandshakeSerializer = serializerFactory.CreateHandshakeSerializer(clientContext);
+		await RunConnection(clientContext).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Gets the internal collection of clients currently connected to the server.
+	/// </summary>
+	public Dictionary<IConnection, ClientContext> ServerClients => serverClients;
+
+	/// <summary>
+	/// Closes the connection, or stops the server and closes all client connections.
+	/// </summary>
+	public void Stop()
+	{
+		stopCts.Cancel();
+		if (localClientContext != null)
+		{
+			localClientContext.Connection.Close();
+		}
+		else if (serverListeners != null)
+		{
+			foreach (var listener in serverListeners)
+			{
+				listener.Stop();
+			}
+		}
+		// Close all connected clients
+		lock (serverClients)
+		{
+			foreach (var kvp in serverClients)
+			{
+				kvp.Key.Close();
+				// Cancel all awaited responses
+				lock (kvp.Value.AwaitedResponses)
+				{
+					foreach (var kvp2 in kvp.Value.AwaitedResponses)
+					{
+						kvp2.Value.TrySetCanceledAsync();
+					}
+					kvp.Value.AwaitedResponses.Clear();
+				}
+			}
+			serverClients.Clear();
+		}
+	}
+
+	/// <summary>
+	/// Sends a request message to the server or a connected client and returns the response message.
+	/// </summary>
+	/// <param name="message">The request message to send. See remarks for the
+	///   <see cref="IMessage.Id"/> field.</param>
+	/// <param name="connection">For a server instance, the Stream of the client to send to.</param>
+	/// <param name="cancellationToken">When cancelled, the response will no longer be awaited.</param>
+	/// <returns>The received response message.</returns>
+	/// <exception cref="RemoteException">The server response indicates an error.</exception>
+	/// <remarks>
+	/// If the <see cref="IMessage.Id"/> field of the <paramref name="message"/> is already set, the
+	/// message will be sent with this ID. It can be used if the ID of the sent message is needed
+	/// for preparation tasks. A valid ID can be obtained by calling the
+	/// <see cref="ClientContext.GetNextMessageId"/> method on the instance returned by
+	/// <see cref="ValidateConnection"/>. If no ID is set, the next ID will be assigned
+	/// automatically.
+	/// </remarks>
+	public async Task<IMessage> SendWithResponse(
+		IMessage message,
+		IConnection? connection = null,
+		CancellationToken cancellationToken = default)
+	{
+		var clientContext = ValidateConnection(connection);
+
+		if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
+			throw new InvalidOperationException("Cannot send messages before the handshake is complete.");
+
+		if (message.Id == null)
+		{
+			long id = clientContext.GetNextMessageId();
+			message.Id = id;
+		}
+		var tcs = new TaskCompletionSource<IMessage>();
+		lock (clientContext.AwaitedResponses)
+		{
+			clientContext.AwaitedResponses[(long)message.Id] = tcs;
+		}
+
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		byte[] bytes = clientContext.MessageSerializer.Serialize(message);
+		if (logger != null)
+			clientContext.MessageSerializer.Log(true, message, bytes, logger);
+		clientContext.LastTrafficTime = DateTime.UtcNow;
+		clientContext.LastSentTime = DateTime.UtcNow;
+		await clientContext.Connection.SendMessage(bytes, cancellationToken).ConfigureAwait(false);
+		if (sendHandler != null)
+			await sendHandler(clientContext).ConfigureAwait(false);
+
+		logger?.LogTrace("Waiting for response with ID {Id}...", message.Id);
+		IMessage response;
+		using (cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken)))
+		{
+			response = await tcs.Task.ConfigureAwait(false);
+		}
+		logger?.LogTrace("Got response with ID {Id}: {Response}", message.Id, response);
+		return response;
+	}
+
+	/// <summary>
+	/// Sends a request message to the server or a connected client without waiting for a response.
+	/// </summary>
+	/// <param name="message">The message to send.</param>
+	/// <param name="connection">For a server instance, the Stream of the client to send to.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	public async Task SendWithoutResponse(
+		IMessage message,
+		IConnection? connection = null,
+		CancellationToken cancellationToken = default)
+	{
+		var clientContext = ValidateConnection(connection);
+
+		if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
+			throw new InvalidOperationException("Cannot send messages before the handshake is complete.");
+
+		message.Id = null;
+
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		byte[] bytes = clientContext.MessageSerializer.Serialize(message);
+		if (logger != null)
+			clientContext.MessageSerializer.Log(true, message, bytes, logger);
+		clientContext.LastTrafficTime = DateTime.UtcNow;
+		clientContext.LastSentTime = DateTime.UtcNow;
+		await clientContext.Connection.SendMessage(bytes, cancellationToken).ConfigureAwait(false);
+		if (sendHandler != null)
+			await sendHandler(clientContext).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Finds the <see cref="ClientContext"/> instance for the specified server client
+	/// <see cref="IConnection"/>, or if unset the current client connection.
+	/// </summary>
+	/// <param name="connection">For a server instance, the client connection.</param>
+	/// <returns>The <see cref="ClientContext"/> instance.</returns>
+	public ClientContext ValidateConnection(IConnection? connection = null)
+	{
+		if (isClient)
+		{
+			if (localClientContext == null)
+				throw new InvalidOperationException("Client is not connected");
+			return localClientContext;
+		}
+		else
+		{
+			ArgumentNullException.ThrowIfNull(connection);
+			lock (serverClients)
+			{
+				if (!serverClients.TryGetValue(connection, out var clientContext))
+					throw new ArgumentException("Client is not a connected client", nameof(connection));
+				return clientContext;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Gets the time in UTC of the last observed network traffic (sent or received).
+	/// </summary>
+	/// <param name="connection">For a server instance, the Stream of the client to send to.
+	///   Set null for a client instance.</param>
+	/// <returns>The last traffic time, or null.</returns>
+	public DateTime? GetLastTrafficTime(IConnection? connection = null)
+	{
+		var clientContext = ValidateConnection(connection);
+		return clientContext.LastTrafficTime;
+	}
+
+	/// <summary>
+	/// Gets the time in UTC of the last sent network traffic.
+	/// </summary>
+	/// <param name="connection">For a server instance, the Stream of the client to send to.
+	///   Set null for a client instance.</param>
+	/// <returns>The last traffic time, or null.</returns>
+	public DateTime? GetLastSentTime(IConnection? connection = null)
+	{
+		var clientContext = ValidateConnection(connection);
+		return clientContext.LastSentTime;
+	}
+
+	/// <summary>
+	/// Gets the time in UTC of the last received network traffic.
+	/// </summary>
+	/// <param name="connection">For a server instance, the Stream of the client to send to.
+	///   Set null for a client instance.</param>
+	/// <returns>The last traffic time, or null.</returns>
+	public DateTime? GetLastReceivedTime(IConnection? connection = null)
+	{
+		var clientContext = ValidateConnection(connection);
+		return clientContext.LastReceivedTime;
+	}
+
+	#endregion Public members
+
+	#region Connection methods
+
+	private async Task<bool> RunConnection(ClientContext clientContext)
+	{
+		var disconnectTcs = new TaskCompletionSource();
+		bool error = false;
+
+		// Update connection counters to enforce limits
+		string connectionAddress = clientContext.Connection.Address ?? "";
+		int currentCount = 0;
+		int currentClientCount = 0;
+		if (!clientContext.Connection.BypassLimits)
+		{
+			currentCount = Interlocked.Increment(ref concurrentConnections);
+			lock (concurrentClientConnections)
+			{
+				concurrentClientConnections.TryGetValue(connectionAddress, out currentClientCount);
+				concurrentClientConnections[connectionAddress] = ++currentClientCount;
+			}
+		}
+
+		try
+		{
+			OnConnectionOpened(clientContext);
+
+			if (!isClient &&
+				messagingOptions?.MaxTotalConnections > 0 &&
+				currentCount > messagingOptions.MaxTotalConnections)
+			{
+				logger?.LogWarning("Maximum global concurrent client connections exceeded, disconnecting client");
+				return false;
+			}
+			if (!isClient &&
+				messagingOptions?.MaxConnectionsPerClient > 0 &&
+				currentClientCount > messagingOptions.MaxConnectionsPerClient)
+			{
+				logger?.LogWarning("Maximum concurrent connections from client {Address} exceeded, disconnecting client", connectionAddress);
+				return false;
+			}
+
+			if (clientContext.HandshakeSerializer != null)
+			{
+				Task.Run(async () =>
+				{
+					for (bool send = clientContext.HandshakeSerializer.SendFirst;
+						!clientContext.HandshakeSerializer.IsHandshakeComplete;
+						send = !send)
+					{
+						if (send)
+						{
+							await SendHandshake(clientContext).ConfigureAwait(false);
+						}
+						else
+						{
+							if (!await WaitForHandshake(clientContext, disconnectTcs.Task).ConfigureAwait(false))
+							{
+								// Connection is closed
+								return;
+							}
+						}
+					}
+				}).Forget(logger);
+			}
+
+			var buffer = new List<byte>();
+			const int bufferSize = 256;
+			byte[] data = new byte[bufferSize];
+			while (!error)
+			{
+				logger?.LogTrace("Reading from connection...");
+				int len;
+				try
+				{
+					len = await clientContext.Connection.Read(data, stopCts.Token).ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					// Connection closed locally or reset
+					if (!stopCts.IsCancellationRequested)
+					{
+						logger?.LogDebug("Connection read failed, probably connection closed. -- " + ex.Message);
+					}
+					len = 0;
+				}
+				if (len == 0)
+				{
+					// Connection closed remotely
+					break;
+				}
+				clientContext.LastTrafficTime = DateTime.UtcNow;
+				clientContext.LastReceivedTime = DateTime.UtcNow;
+				if (receiveHandler != null)
+					await receiveHandler(clientContext).ConfigureAwait(false);
+				//logger?.LogTrace("Read from connection: " + System.Text.Encoding.UTF8.GetString(data, 0, len));
+				if (maxReceiveSize > 0 && buffer.Count + len > maxReceiveSize)
+				{
+					// Maximum message size exceeded, close connection to protect memory consumption
+					break;
+				}
+				buffer.AddRange(data[..len]);
+				//logger?.LogTrace("Current buffer: " + System.Text.Encoding.UTF8.GetString(buffer.ToArray()));
+				while (!error)
+				{
+					int length;
+					if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
+					{
+						length = clientContext.HandshakeSerializer.GetHandshakeLength(buffer);
+						//logger?.LogTrace($"Handshake length: {length}");
+					}
+					else
+					{
+						clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+						length = clientContext.MessageSerializer.GetMessageLength(buffer, logger);
+						//logger?.LogTrace($"Message length: {length}");
+					}
+
+					if (length <= 0)
+					{
+						// No complete message received. Do again and receive some more.
+						break;
+					}
+
+					// A complete message was received
+					byte[] msgBytes = buffer.Take(length).ToArray();
+					buffer.RemoveRange(0, length);
+					// Free some memory if more than what's expected is allocated
+					if (buffer.Capacity > bufferSize)
+						buffer.TrimExcess();
+
+					bool continueConnection;
+					if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
+					{
+						continueConnection = await HandleHandshake(msgBytes, clientContext).ConfigureAwait(false);
+					}
+					else
+					{
+						continueConnection = await HandleMessage(msgBytes, clientContext).ConfigureAwait(false);
+					}
+
+					if (!continueConnection)
+					{
+						error = true;
+						break;
+					}
+				}
+			}
+		}
+		finally
+		{
+			// Update connection counters
+			if (!clientContext.Connection.BypassLimits)
+			{
+				Interlocked.Decrement(ref concurrentConnections);
+				lock (concurrentClientConnections)
+				{
+					if (concurrentClientConnections.TryGetValue(connectionAddress, out int count))
+					{
+						if (count > 1)
+							concurrentClientConnections[connectionAddress] = count - 1;
+						else
+							concurrentClientConnections.Remove(connectionAddress);
+					}
+				}
+			}
+
+			disconnectTcs.TrySetResult();
+			clientContext.Connection.Close();
+			OnConnectionClosed(clientContext);
+		}
+		return !error;
+	}
+
+	private void OnConnectionOpened(ClientContext clientContext)
+	{
+		if (clientContext != localClientContext)
+		{
+			logger?.LogDebug("Client connected from {Address}", clientContext.Connection.Address);
+			// This is a client connecting to the server: remember it while it's there
+			lock (serverClients)
+			{
+				serverClients.Add(clientContext.Connection, clientContext);
+			}
+		}
+		connectionHandler?.Invoke(ConnectionState.Connected, clientContext);
+	}
+
+	private void OnConnectionClosed(ClientContext clientContext)
+	{
+		if (clientContext == localClientContext)
+		{
+			connectionHandler?.Invoke(ConnectionState.Disconnected, clientContext);
+		}
+		else
+		{
+			logger?.LogDebug("Client disconnected from {Address}", clientContext.Connection.Address);
+			connectionHandler?.Invoke(ConnectionState.Disconnected, clientContext);
+			lock (serverClients)
+			{
+				serverClients.Remove(clientContext.Connection);
+			}
+			// Cancel all awaited responses from this connection
+			lock (clientContext.AwaitedResponses)
+			{
+				foreach (var kvp in clientContext.AwaitedResponses)
+				{
+					clientContext.AwaitedResponses.Remove(kvp.Key);
+					kvp.Value.TrySetExceptionAsync(new Exception("Connection closed"));
+				}
+				clientContext.AwaitedResponses.TrimExcess();
+			}
+		}
+	}
+
+	#endregion Connection methods
+
+	#region Handshake methods
+
+	private async Task<bool> WaitForHandshake(ClientContext clientContext, Task disconnectTask)
+	{
+		try
+		{
+			logger?.LogTrace("Waiting for handshake...");
+			var handshakeContinueTask = clientContext.WhenHandshakeContinue;
+			Task[] tasks =
+			[
+				handshakeContinueTask,
+				Task.Delay(clientContext.HandshakeSerializer!.Timeout),
+				disconnectTask
+			];
+			await Task.WhenAny(tasks).ConfigureAwait(false);
+			if (disconnectTask.IsCompleted)
+			{
+				// Disconnected before handshake was completed
+				return false;
+			}
+			if (!handshakeContinueTask.IsCompleted)
+			{
+				// Handshake timeout: drop connection and retry as usual
+				logger?.LogWarning("Handshake timeout from {Address}. Closing connection.", clientContext.Connection.Address);
+				clientContext.Connection.Close();
+				return false;
+			}
+			return true;
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Error waiting for handshake from {Address}. {Message}", clientContext.Connection.Address, ex.Message);
+			return false;
+		}
+	}
+
+	private async Task SendHandshake(ClientContext clientContext)
+	{
+		try
+		{
+			byte[] bytes = clientContext.HandshakeSerializer!.Serialize();
+			if (logger != null)
+				clientContext.HandshakeSerializer.Log(true, bytes, logger);
+			clientContext.LastTrafficTime = DateTime.UtcNow;
+			clientContext.LastSentTime = DateTime.UtcNow;
+			await clientContext.Connection.SendHandshake(bytes, CancellationToken.None).ConfigureAwait(false);
+			if (sendHandler != null)
+				await sendHandler(clientContext).ConfigureAwait(false);
+			await HandshakeStep(clientContext).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Error sending handshake to {Address}. {Message}", clientContext.Connection.Address, ex.Message);
+		}
+	}
+
+	private async Task<bool> HandleHandshake(byte[] bytes, ClientContext clientContext)
+	{
+		if (clientContext.HandshakeSerializer == null)
+			throw new InvalidOperationException("No handshake serializer set.");
+
+		try
+		{
+			if (logger != null)
+				clientContext.HandshakeSerializer.Log(false, bytes, logger);
+			clientContext.HandshakeSerializer.Deserialize(bytes, clientContext.Connection);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Failed to parse handshake.");
+			return false;
+		}
+		try
+		{
+			bool continueConnection = await clientContext.HandshakeSerializer.ValidateReceivedHandshake(clientContext).ConfigureAwait(false);
+			await HandshakeStep(clientContext).ConfigureAwait(false);
+			return continueConnection;
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Handshake validation failed.");
+			return false;
+		}
+	}
+
+	private async Task HandshakeStep(ClientContext clientContext)
+	{
+		clientContext.HandshakeContinue();
+		if (clientContext.HandshakeSerializer!.IsHandshakeComplete)
+		{
+			clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+				clientContext.HandshakeSerializer.MessageSerializationType);
+			// Raise event to allow for connection initialisation before public awaiters
+			var task = connectionHandler?.Invoke(ConnectionState.HandshakeComplete, clientContext);
+			if (task != null)
+				await task.ConfigureAwait(false);
+			clientContext.HandshakeComplete();
+		}
+	}
+
+	#endregion Handshake methods
+
+	#region Message methods
+
+	private async Task<bool> HandleMessage(byte[] bytes, ClientContext clientContext)
+	{
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		IMessage message;
+		try
+		{
+			message = clientContext.MessageSerializer.Deserialize(bytes, logger);
+			if (logger != null)
+				clientContext.MessageSerializer.Log(false, message, bytes, logger);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Failed to parse message");
+			await SendError(clientContext, null, RemoteError.ParseError, "Failed to parse message").ConfigureAwait(false);
+			return false;
+		}
+		if (!message.IsResponse)
+		{
+			Task.Run(async () =>
+			{
+				try
+				{
+					await HandleRequest(message, clientContext).ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					logger?.LogError(ex, "HandleRequest error: " + ex.Message);
+				}
+			}).Forget(logger);
+			return true;
+		}
+
+		// Handle response message
+		await HandleResponse(message, clientContext).ConfigureAwait(false);
+		return true;
+	}
+
+	private async Task HandleRequest(IMessage message, ClientContext clientContext)
+	{
+		try
+		{
+			var response = await requestHandler(message, clientContext).ConfigureAwait(false);
+			if (response != null && message.Id != null)
+			{
+				response.Id = message.Id;
+				byte[] bytes = clientContext.MessageSerializer!.Serialize(response);
+				if (logger != null)
+					clientContext.MessageSerializer.Log(true, response, bytes, logger);
+				clientContext.LastTrafficTime = DateTime.UtcNow;
+				clientContext.LastSentTime = DateTime.UtcNow;
+				await clientContext.Connection.SendMessage(bytes, CancellationToken.None).ConfigureAwait(false);
+				if (sendHandler != null)
+					await sendHandler(clientContext).ConfigureAwait(false);
+			}
+		}
+		catch (RemoteException ex)
+		{
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			if (message.Id != null)
+				await SendError(clientContext, message.Id, ex.Code, ex.Message).ConfigureAwait(false);
+		}
+		catch (NotSupportedException ex)
+		{
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			if (message.Id != null)
+				await SendError(clientContext, message.Id, RemoteError.NotSupported, "Not supported: " + ex.Message).ConfigureAwait(false);
+		}
+		catch (NotImplementedException ex)
+		{
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			if (message.Id != null)
+				await SendError(clientContext, message.Id, RemoteError.NotFound, "Method not found: " + ex.Message).ConfigureAwait(false);
+		}
+		catch (ArgumentNullException ex)
+		{
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			if (message.Id != null)
+				await SendError(clientContext, message.Id, RemoteError.InvalidData, "Missing data: " + ex.Message).ConfigureAwait(false);
+		}
+		catch (ArgumentOutOfRangeException ex)
+		{
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			if (message.Id != null)
+				await SendError(clientContext, message.Id, RemoteError.InvalidData, "Data out of range: " + ex.Message).ConfigureAwait(false);
+		}
+		catch (ArgumentException ex)
+		{
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			if (message.Id != null)
+				await SendError(clientContext, message.Id, RemoteError.InvalidData, "Invalid data: " + ex.Message).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			if (message.Id != null)
+				await SendError(clientContext, message.Id, RemoteError.InternalError, "Internal error: " + ex.Message).ConfigureAwait(false);
+		}
+	}
+
+	private async Task HandleResponse(IMessage message, ClientContext clientContext)
+	{
+		if (message.IsError && message.Id != null)
+		{
+			var exception = message.GetException();
+			lock (clientContext.AwaitedResponses)
+			{
+				if (clientContext.AwaitedResponses.TryGetValue((long)message.Id, out var tcs))
+				{
+					clientContext.AwaitedResponses.Remove((long)message.Id);
+					if (clientContext.AwaitedResponses.Count > 20)
+						clientContext.AwaitedResponses.TrimExcess();
+					tcs.TrySetExceptionAsync(exception);
+					return;
+				}
+			}
+			// Only report the error if the same error wasn't received to prevent an endless loop between both parties
+			if (exception is not RemoteException rex || rex.Code != RemoteError.UnawaitedResponse)
+			{
+				await SendError(clientContext, message.Id, RemoteError.UnawaitedResponse, "Not an awaited response").ConfigureAwait(false);
+			}
+			return;
+		}
+		if (message.Id != null)
+		{
+			lock (clientContext.AwaitedResponses)
+			{
+				if (clientContext.AwaitedResponses.TryGetValue((long)message.Id, out var tcs))
+				{
+					clientContext.AwaitedResponses.Remove((long)message.Id);
+					if (clientContext.AwaitedResponses.Count > 20)
+						clientContext.AwaitedResponses.TrimExcess();
+					tcs.TrySetResultAsync(message);
+					return;
+				}
+			}
+			await SendError(clientContext, message.Id, RemoteError.UnawaitedResponse, "Not an awaited response").ConfigureAwait(false);
+			return;
+		}
+		// Anything else is unusable, ignore it
+	}
+
+	private async Task SendError(ClientContext clientContext, long? messageId, RemoteError code, string? message)
+	{
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		var response = clientContext.MessageSerializer.CreateMessage();
+		response.Id = messageId;
+		response.SetError(code, message);
+		byte[] bytes = clientContext.MessageSerializer.Serialize(response);
+		if (logger != null)
+			clientContext.MessageSerializer.Log(true, response, bytes, logger);
+		clientContext.LastTrafficTime = DateTime.UtcNow;
+		clientContext.LastSentTime = DateTime.UtcNow;
+		await clientContext.Connection.SendMessage(bytes, CancellationToken.None).ConfigureAwait(false);
+		if (sendHandler != null)
+			await sendHandler(clientContext).ConfigureAwait(false);
+	}
+
+	#endregion Message methods
+}

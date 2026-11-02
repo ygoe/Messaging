@@ -1,0 +1,921 @@
+﻿using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Unclassified.Messaging.Abstractions;
+using Unclassified.Messaging.Implementations;
+using Unclassified.Messaging.Infrastructure;
+using Unclassified.Messaging.Rmp.Internal;
+using Unclassified.Messaging.Rmp.Util;
+using Unclassified.Messaging.Util;
+
+namespace Unclassified.Messaging.Rmp;
+
+/// <summary>
+/// Connects to an RMP router and sends and receives messages.
+/// </summary>
+public class RmpClient : IAsyncDisposable
+{
+	#region Delegates
+
+	/// <summary>
+	/// A delegate that receives a post item and returns a result value.
+	/// </summary>
+	/// <param name="postContext">The post context.</param>
+	/// <returns>An optional value that represents the result of the operation.</returns>
+	public delegate Task<JsonNode?> PostHandlerDelegate(PostContext postContext);
+
+	#endregion Delegates
+
+	#region Private data
+
+	private readonly MessagingCore client;
+	private readonly ILogger? logger;
+	private readonly Dictionary<long, ObserveData> desiredObservations = [];
+	private readonly Dictionary<string, PostHandlerDelegate> postHandlers = [];
+	private readonly Dictionary<string, PostHandlerDelegate> existHandlers = [];
+	private readonly Dictionary<long, CancellationTokenSource> activePostCancellations = [];
+	private readonly Dictionary<long, IProgress<RmpMessage>> activePostProgresses = [];
+	private Task? clientTask;
+	private RmpClientContext? currentClientContext;
+
+	/// <summary>
+	/// The desired watchdog send interval, in seconds; 0 if disabled.
+	/// </summary>
+	private int desiredWatchdogSendInterval;
+
+	private record ObserveData
+	{
+		public required string Topic;
+		public bool Existence;
+		public long RelativeStart;
+		public int StartCount;
+		public int Priority;
+		public bool Exclusive;
+		public string? Auth;
+		public PostHandlerDelegate? Handler;
+
+		public DateTime? StartTime => RelativeStart != 0 ? DateTime.UtcNow.AddMilliseconds(RelativeStart) : null;
+	}
+
+	#endregion Private data
+
+	#region Constructors
+
+	/// <summary>
+	/// Creates an RMP client.
+	/// </summary>
+	/// <param name="options">Options.</param>
+	/// <param name="authenticate">A callback that fills out the authentication fields in the client
+	///   handshake.</param>
+	/// <param name="onHandshakeConfirmation">A callback that inspects the handshake confirmation
+	///   received from the router.</param>
+	/// <param name="logger">The logger.</param>
+	public RmpClient(
+		MessagingOptions? options = null,
+		Func<RmpHandshakeSerializer, ClientContext, Task>? authenticate = null,
+		Func<RmpHandshakeSerializer, ClientContext, Task>? onHandshakeConfirmation = null,
+		ILogger? logger = null)
+	{
+		this.logger = logger;
+		var serializerFactory = new RmpSerializerFactory(false)
+		{
+			ValidateReceivedHandshake = async (handshakeSerializer, clientContext) =>
+			{
+				if (handshakeSerializer.Step == 1)
+				{
+					if (handshakeSerializer.ReceivedData?.AuthenticationMethods?.Length > 0)
+					{
+						if (authenticate != null)
+							await authenticate(handshakeSerializer, clientContext).ConfigureAwait(false);
+					}
+				}
+				else
+				{
+					if (onHandshakeConfirmation != null)
+						await onHandshakeConfirmation(handshakeSerializer, clientContext).ConfigureAwait(false);
+				}
+				return true;
+			},
+		};
+		client = new MessagingCore(
+			new RmpClientContextFactory(),
+			serializerFactory,
+			requestHandler: OnRequest,
+			connectionHandler: OnConnection,
+			sendHandler: OnSend,
+			receiveHandler: OnReceive,
+			options: options,
+			logger: logger);
+	}
+
+	#endregion Constructors
+
+	#region Connect and disconnect
+
+	/// <summary>
+	/// Starts connecting to the RMP router over a TCP connection.
+	/// </summary>
+	/// <param name="host">The address of the router to connect to.</param>
+	/// <param name="port">The TCP port of the router to connect to.</param>
+	public void ConnectTcp(string host, int port)
+	{
+		if (clientTask != null)
+			throw new InvalidOperationException("The client was already started.");
+
+		var connectionFactory = new TcpConnectionFactory(host, port);
+		clientTask = client.RunClient(connectionFactory);
+	}
+
+	/// <summary>
+	/// Starts connecting to the RMP router over a web socket connection.
+	/// </summary>
+	/// <param name="uri">The address of the router to connect to.</param>
+	public void ConnectWebSocket(string uri)
+	{
+		if (clientTask != null)
+			throw new InvalidOperationException("The client was already started.");
+
+		var connectionFactory = new WebSocketConnectionFactory(uri);
+		clientTask = client.RunClient(connectionFactory);
+	}
+
+	/// <summary>
+	/// Starts a client that is using a <see cref="LoopbackConnection"/> to the
+	/// <see cref="RmpRouter"/>.
+	/// </summary>
+	/// <returns>The internal connection to the router.</returns>
+	internal LoopbackConnection ConnectLoopback()
+	{
+		if (clientTask != null)
+			throw new InvalidOperationException("The client was already started.");
+
+		var connectionFactory = new LoopbackConnectionFactory();
+		clientTask = client.RunClient(connectionFactory);
+		return connectionFactory.Connection;
+	}
+
+	/// <summary>
+	/// Gets a <see cref="Task"/> that completes when the client is connected and the handshake is
+	/// complete, so the connection can be used.
+	/// </summary>
+	public Task Connected
+	{
+		get
+		{
+			return Task.Run(async () =>
+			{
+				while (true)
+				{
+					await client.ClientConnected.ConfigureAwait(false);
+					try
+					{
+						await client.ClientHandshakeComplete.ConfigureAwait(false);
+					}
+					catch (InvalidOperationException)
+					{
+						// Disconnected before handshake could be awaited.
+						// Try again with the next connection.
+						continue;
+					}
+					break;
+				}
+			});
+		}
+	}
+
+	/// <summary>
+	/// Stops the client and disconnects from the router.
+	/// </summary>
+	public async ValueTask DisposeAsync()
+	{
+		client.Stop();
+		if (clientTask != null)
+			await clientTask.ConfigureAwait(false);
+		GC.SuppressFinalize(this);
+	}
+
+	#endregion Connect and disconnect
+
+	#region Watchdog properties
+
+	/// <summary>
+	/// Gets the time in UTC of the last observed network traffic (sent or received).
+	/// </summary>
+	public DateTime? LastTrafficTime => client.GetLastTrafficTime();
+
+	/// <summary>
+	/// Gets the time in UTC of the last sent network traffic.
+	/// </summary>
+	public DateTime? LastSentTime => client.GetLastSentTime();
+
+	/// <summary>
+	/// Gets the time in UTC of the last received network traffic.
+	/// </summary>
+	public DateTime? LastReceivedTime => client.GetLastReceivedTime();
+
+	/// <summary>
+	/// Gets the watchdog interval specified by the client towards the router.
+	/// </summary>
+	public int WatchdogSendIntervalSeconds => currentClientContext?.WatchdogSendIntervalSeconds ?? 0;
+
+	/// <summary>
+	/// Gets a value indicating whether the client has enabled the watchdog towards the router.
+	/// </summary>
+	public bool IsWatchdogSendEnabled => WatchdogSendIntervalSeconds != 0;
+
+	/// <summary>
+	/// Gets the watchdog interval specified by the router towards the client.
+	/// </summary>
+	public int WatchdogReceiveIntervalSeconds => currentClientContext?.WatchdogReceiveIntervalSeconds ?? 0;
+
+	/// <summary>
+	/// Gets a value indicating whether the router has enabled the watchdog towards the client.
+	/// </summary>
+	public bool IsWatchdogReceiveEnabled => WatchdogReceiveIntervalSeconds != 0;
+
+	#endregion Watchdog properties
+
+	#region Request methods
+
+	/// <summary>
+	/// Sends a ping request to the router, waits for the response and measures the roundtrip time
+	/// and system time difference to the router.
+	/// </summary>
+	/// <param name="count">The number of ping requests to send. The first requests will not be
+	///   considered for the time measurements.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	/// <returns>The last response message, extended with the data fields "rtt" (roundtrip time in
+	///   milliseconds) and "diff" (difference between local and router time in milliseconds).</returns>
+	public async Task<RmpMessage> Ping(int count = 1, CancellationToken cancellationToken = default)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		RmpMessage? response = null;
+		var stopwatch = new Stopwatch();
+		for (int round = 1; round <= count; round++)
+		{
+			if (round >= 2)
+				await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+			if (round <= 3)
+				stopwatch.Restart();
+			else
+				stopwatch.Start();
+			var message = new RmpMessage
+			{
+				Action = RmpMessage.Actions.Ping
+			};
+			response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+			stopwatch.Stop();
+		}
+		long rtt = (long)stopwatch.Elapsed.TotalMilliseconds / Math.Max(1, count - 2);
+		response!.Data ??= new JsonObject();
+		response.Data["rtt"] = rtt;
+		if (response.Time != null)
+		{
+			var routerTime = (DateTime)RmpMessage.DeserializeDateTime(response.Time)!;
+			response.Data["diff"] = (long)(DateTime.UtcNow - routerTime.AddMilliseconds(rtt / 2)).TotalMilliseconds;
+		}
+		return response;
+	}
+
+	/// <summary>
+	/// Sets the connection watchdog interval, informs the router and waits for the response.
+	/// </summary>
+	/// <param name="intervalSeconds">The watchdog interval, in seconds.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	/// <returns>The response message.</returns>
+	public async Task<RmpMessage> Watchdog(int intervalSeconds, CancellationToken cancellationToken = default)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegative(intervalSeconds);
+		// Timer supports max. ~24.8 days with Int32 milliseconds
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(intervalSeconds, 20 * 86400);
+
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		var message = new RmpMessage
+		{
+			Action = RmpMessage.Actions.Watchdog,
+			Interval = intervalSeconds
+		};
+		desiredWatchdogSendInterval = intervalSeconds;
+		currentClientContext?.SetWatchdogSendTimer(intervalSeconds);
+		return (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Sends an observe request to the router and waits for the response.
+	/// </summary>
+	/// <param name="topic">The topic (pattern) to observe.</param>
+	/// <param name="startTime">The start time of historic data to retrieve.</param>
+	/// <param name="endTime">The end time of historic data to retrieve.</param>
+	/// <param name="startCount">The additional start count of historic items to retrieve before now
+	///   or the <paramref name="startTime"/>.</param>
+	/// <param name="endCount">The additional end count of historic items to retrieve after the
+	///   <paramref name="endTime"/>.</param>
+	/// <param name="priority">The priority of the observer. Higher values indicate a higher priority.</param>
+	/// <param name="exclusive">Specifies whether the observer shall be exclusive for the topic.</param>
+	/// <param name="auth">The required client authorization to notify this observer.</param>
+	/// <param name="autoRestore">Specifies whether the observation will be restored on reconnect.</param>
+	/// <param name="handler">A delegate that is called for all post items received for this topic.
+	///    No topic pattern allowed when using this.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	/// <returns>The response message.</returns>
+	public async Task<RmpMessage> Observe(
+		string topic,
+		DateTime? startTime = null,
+		DateTime? endTime = null,
+		int startCount = 0,
+		int endCount = 0,
+		int priority = 0,
+		bool exclusive = false,
+		string? auth = null,
+		bool autoRestore = true,
+		PostHandlerDelegate? handler = null,
+		CancellationToken cancellationToken = default)
+	{
+		if (string.IsNullOrWhiteSpace(topic))
+			throw new ArgumentException("Missing topic.");
+		if (handler != null && !new Glob(topic).IsFixed)
+			throw new ArgumentException("Topic must not be a pattern when using a handler function.");
+
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		var message = new RmpMessage
+		{
+			Action = RmpMessage.Actions.Observe,
+			Topic = topic,
+			Start = RmpMessage.SerializeDateTime(startTime),
+			End = RmpMessage.SerializeDateTime(endTime),
+			StartCount = startCount,
+			EndCount = endCount,
+			Priority = priority,
+			Exclusive = exclusive,
+			RequireAuth = auth
+		};
+		long relativeStart = 0;
+		if (startTime != null)
+			relativeStart = (long)(DateTime.UtcNow - (DateTime)startTime).TotalMilliseconds;
+		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+		if (autoRestore && response.Handle != null)
+		{
+			lock (desiredObservations)
+			{
+				desiredObservations[(long)response.Handle] = new ObserveData
+				{
+					Topic = topic,
+					RelativeStart = relativeStart,
+					StartCount = startCount,
+					Priority = priority,
+					Exclusive = exclusive,
+					Auth = auth,
+					Handler = handler
+				};
+			}
+		}
+		if (handler != null)
+		{
+			lock (postHandlers)
+			{
+				postHandlers[topic] = handler;
+			}
+		}
+		return response;
+	}
+
+	/// <summary>
+	/// Sends an observe request to the router and waits for the response.
+	/// </summary>
+	/// <param name="topic">The topic whose observer existence to observe.</param>
+	/// <param name="autoRestore">Specifies whether the observation will be restored on reconnect.</param>
+	/// <param name="handler">A delegate that is called for all post items received for this topic.
+	///    No topic pattern allowed when using this.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	/// <returns>The response message.</returns>
+	public async Task<RmpMessage> ObserveExists(
+		string topic,
+		bool autoRestore = true,
+		PostHandlerDelegate? handler = null,
+		CancellationToken cancellationToken = default)
+	{
+		if (string.IsNullOrWhiteSpace(topic))
+			throw new ArgumentException("Missing topic.");
+		if (!new Glob(topic).IsFixed)
+			throw new ArgumentException("Topic must not be a pattern for existence observers.");
+
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		var message = new RmpMessage
+		{
+			Action = RmpMessage.Actions.Observe,
+			ExistsTopic = topic
+		};
+		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+		if (autoRestore && response.Handle != null)
+		{
+			lock (desiredObservations)
+			{
+				desiredObservations[(long)response.Handle] = new ObserveData
+				{
+					Topic = topic,
+					Existence = true,
+					Handler = handler
+				};
+			}
+		}
+		if (handler != null)
+		{
+			lock (existHandlers)
+			{
+				existHandlers[topic] = handler;
+			}
+		}
+		return response;
+	}
+
+	/// <summary>
+	/// Sends an unobserve request to the router and waits for the response.
+	/// </summary>
+	/// <param name="topic">The topic (pattern) to stop observing.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	/// <returns>The response message.</returns>
+	public async Task<RmpMessage> Unobserve(string topic, CancellationToken cancellationToken = default)
+	{
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		var message = new RmpMessage
+		{
+			Action = RmpMessage.Actions.Unobserve,
+			Topic = topic
+		};
+		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+		if (response.Handle != null)
+		{
+			lock (desiredObservations)
+			{
+				desiredObservations.Remove((long)response.Handle);
+			}
+		}
+		if (!string.IsNullOrWhiteSpace(response.Topic))
+		{
+			lock (postHandlers)
+			{
+				postHandlers.Remove(response.Topic);
+			}
+		}
+		return response;
+	}
+
+	/// <summary>
+	/// Sends an unobserve request to the router and waits for the response.
+	/// </summary>
+	/// <param name="handle">The handle provided from a previous observe request.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	/// <returns>The response message.</returns>
+	public async Task<RmpMessage> Unobserve(int handle, CancellationToken cancellationToken = default)
+	{
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		var message = new RmpMessage
+		{
+			Action = RmpMessage.Actions.Unobserve,
+			Handle = handle
+		};
+		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+		if (response.Handle != null)
+		{
+			lock (desiredObservations)
+			{
+				desiredObservations.Remove((long)response.Handle);
+			}
+		}
+		if (!string.IsNullOrWhiteSpace(response.Topic))
+		{
+			lock (postHandlers)
+			{
+				postHandlers.Remove(response.Topic);
+			}
+		}
+		return response;
+	}
+
+	/// <summary>
+	/// Sends an unobserve request to the router and waits for the response.
+	/// </summary>
+	/// <param name="topic">The topic whose observer existence to stop observing.</param>
+	/// <param name="cancellationToken">A cancellation token used to propagate notification that
+	///   this operation should be canceled.</param>
+	/// <returns>The response message.</returns>
+	public async Task<RmpMessage> UnobserveExists(string topic, CancellationToken cancellationToken = default)
+	{
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		var message = new RmpMessage
+		{
+			Action = RmpMessage.Actions.Unobserve,
+			ExistsTopic = topic
+		};
+		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+		if (response.Handle != null)
+		{
+			lock (desiredObservations)
+			{
+				desiredObservations.Remove((long)response.Handle);
+			}
+		}
+		if (!string.IsNullOrWhiteSpace(response.Topic))
+		{
+			lock (existHandlers)
+			{
+				existHandlers.Remove(response.Topic);
+			}
+		}
+		return response;
+	}
+
+	/// <summary>
+	/// Sends a post request to the router and waits for the response.
+	/// </summary>
+	/// <param name="topic">The topic to post to.</param>
+	/// <param name="data">The data to post to the topic.</param>
+	/// <param name="time">The time of the data.</param>
+	/// <param name="self">Specifies whether the data shall also be posted back to the sender if it
+	///   is observing the topic.</param>
+	/// <param name="single">Specifies whether the data shall only be sent to a single observer with
+	///   the highest priority and latest time of registration.</param>
+	/// <param name="user">The user name to exclusively send the data to.</param>
+	/// <param name="anonymous">Specifies whether the sender's user name shall be omitted when
+	///   forwarding the data to an observer.</param>
+	/// <param name="confirm">Specifies whether the sender requests a confirmation from each
+	///   observer.</param>
+	/// <param name="timeout">The maximum time, in seconds, to wait for a confirmation by an
+	///   observer. If elapsed without a received response from an observer, the response from the
+	///   observer will not be awaited anymore and this post request will return. There will be an
+	///   error response for each timed out observer. The other responses received from observers
+	///   in time are also provided.</param>
+	/// <param name="progress">A progress handler that will be called for each progress message sent
+	///   by a called observer. If unset, incoming progress messages will be ignored.</param>
+	/// <param name="abortCancellationToken">When cancelled, an abort request will be sent to the
+	///   router to tell the observers to abort their work. This will not cancel the returned Task.
+	///   The Task is only completed with the actual responses from all observers. This is a
+	///   cooperative abort scheme and the observers have to send their final response on
+	///   abortion.</param>
+	/// <param name="cancellationToken">When cancelled, the response will no longer be awaited.</param>
+	/// <returns>The response message with result data.</returns>
+	public async Task<RmpMessage> Post(
+		string topic,
+		JsonNode? data = null,
+		DateTime? time = null,
+		bool self = false,
+		bool single = false,
+		string? user = null,
+		bool anonymous = false,
+		bool confirm = false,
+		TimeSpan? timeout = null,
+		IProgress<RmpMessage>? progress = null,
+		CancellationToken abortCancellationToken = default,
+		CancellationToken cancellationToken = default)
+	{
+		await client.ClientHandshakeComplete.ConfigureAwait(false);
+		var message = new RmpMessage
+		{
+			Action = RmpMessage.Actions.Post,
+			Topic = topic,
+			Data = data,
+			Time = RmpMessage.SerializeDateTime(time),
+			Self = self,
+			Single = single,
+			User = user,
+			Anonymous = anonymous,
+			Confirm = confirm,
+			Timeout = (int?)timeout?.TotalSeconds
+		};
+
+		async void Abort()
+		{
+			var abortMessage = new RmpMessage
+			{
+				Action = RmpMessage.Actions.Abort,
+				PostId = message.Id
+			};
+			await client.SendWithoutResponse(abortMessage, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+		}
+
+		if (progress != null)
+		{
+			message.Id = client.ValidateConnection().GetNextMessageId();
+			lock (activePostProgresses)
+			{
+				activePostProgresses[(long)message.Id] = progress;
+			}
+		}
+		try
+		{
+			using (abortCancellationToken.Register(Abort))
+			{
+				return (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+			}
+		}
+		finally
+		{
+			if (progress != null)
+			{
+				lock (activePostProgresses)
+				{
+					activePostProgresses.Remove((long)message.Id!);
+				}
+			}
+		}
+	}
+
+	#endregion Request methods
+
+	#region Connection event handlers
+
+	/// <summary>
+	/// Handles an opened or closed connection.
+	/// </summary>
+	/// <param name="state">The new connection state.</param>
+	/// <param name="clientContext">The connection to the router.</param>
+	private Task OnConnection(ConnectionState state, ClientContext clientContext)
+	{
+		var rmpClientContext = (RmpClientContext)clientContext;
+		switch (state)
+		{
+			case ConnectionState.Connected:
+				currentClientContext = rmpClientContext;
+				logger?.LogInformation("Connected to router");
+				break;
+			case ConnectionState.HandshakeComplete:
+				Task.Run(() => RestoreObservations(clientContext)).Forget(logger);
+				Task.Run(RestoreWatchdog).Forget(logger);
+				break;
+			case ConnectionState.Disconnected:
+				logger?.LogInformation("Disconnected from router");
+				postHandlers.Clear();
+				existHandlers.Clear();
+				rmpClientContext.GoodBye();
+				currentClientContext = null;
+				break;
+		}
+		return Task.CompletedTask;
+	}
+
+	/// <summary>
+	/// Called whenever data was sent.
+	/// </summary>
+	/// <param name="clientContext">The connection to the router.</param>
+	private Task OnSend(ClientContext clientContext)
+	{
+		((RmpClientContext)clientContext).UpdateWatchdogSendTimer();
+		return Task.CompletedTask;
+	}
+
+	/// <summary>
+	/// Called whenever data was received.
+	/// </summary>
+	/// <param name="clientContext">The connection to the router.</param>
+	private Task OnReceive(ClientContext clientContext)
+	{
+		((RmpClientContext)clientContext).UpdateWatchdogReceiveTimer();
+		return Task.CompletedTask;
+	}
+
+	private async Task RestoreObservations(ClientContext clientContext)
+	{
+		List<ObserveData> observations;
+		lock (desiredObservations)
+		{
+			observations = [.. desiredObservations.Values];
+			desiredObservations.Clear();
+		}
+		var tasks = observations
+			.Select(o => !o.Existence ?
+				Observe(o.Topic, startTime: o.StartTime, startCount: o.StartCount, priority: o.Priority, exclusive: o.Exclusive, auth: o.Auth, handler: o.Handler) :
+				ObserveExists(o.Topic, handler: o.Handler));
+		try
+		{
+			await Task.WhenAll(tasks).ConfigureAwait(false);
+			await OnConnection(ConnectionState.Restored, clientContext).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Some observations could not be restored after a client reconnect.");
+			await OnConnection(ConnectionState.PartiallyRestored, clientContext).ConfigureAwait(false);
+		}
+	}
+
+	private async Task RestoreWatchdog()
+	{
+		try
+		{
+			if (desiredWatchdogSendInterval > 0)
+				await Watchdog(desiredWatchdogSendInterval).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Watchdog could not be restored after a client reconnect.");
+		}
+	}
+
+	/// <summary>
+	/// Handles a request message received from the router.
+	/// </summary>
+	/// <param name="message">The request message.</param>
+	/// <param name="clientContext">The connection to the router.</param>
+	/// <returns>An optional response message for the router.</returns>
+	protected virtual async Task<IMessage?> OnRequest(IMessage message, ClientContext? clientContext)
+	{
+		var rmpMessage = (RmpMessage)message;
+		logger?.LogInformation("Received {Message}", rmpMessage);
+		return rmpMessage.Action switch
+		{
+			null or "" => new RmpMessage(),
+			RmpMessage.Actions.Watchdog => await OnWatchdog(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Post => await OnPost(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Abort => await OnAbort(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Progress => await OnProgress(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Init => await OnInit(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			_ => throw new NotImplementedException($"Action \"{rmpMessage.Action}\" not implemented."),
+		};
+	}
+
+	#endregion Connection event handlers
+
+	#region Request handlers
+
+	/// <summary>
+	/// Handles a watchdog request.
+	/// </summary>
+	/// <param name="request">The request message.</param>
+	/// <param name="clientContext">The connection to the router.</param>
+	/// <returns>An optional response message for the router.</returns>
+	protected virtual Task<RmpMessage?> OnWatchdog(RmpMessage request, ClientContext clientContext)
+	{
+		if (request.Interval == null)
+			throw new ArgumentException("Missing interval.");
+		ArgumentOutOfRangeException.ThrowIfNegative((int)request.Interval);
+		// Timer supports max. ~24.8 days with Int32 milliseconds
+		ArgumentOutOfRangeException.ThrowIfGreaterThan((int)request.Interval, 20 * 86400);
+
+		((RmpClientContext)clientContext).SetWatchdogReceiveTimer((int)request.Interval);
+		return Task.FromResult<RmpMessage?>(new RmpMessage());
+	}
+
+	/// <summary>
+	/// Handles a post request.
+	/// </summary>
+	/// <param name="request">The request message.</param>
+	/// <param name="clientContext">The connection to the router.</param>
+	/// <returns>An optional response message for the router.</returns>
+	protected virtual async Task<RmpMessage?> OnPost(RmpMessage request, ClientContext clientContext)
+	{
+		if (string.IsNullOrWhiteSpace(request.Topic))
+			throw new ArgumentException("Missing topic.");
+		if (!new Glob(request.Topic).IsFixed)
+			throw new ArgumentException("Topic must not be a pattern.");
+
+		var item = PostItem.FromMessage(request);
+		return await CallPostHandler(request.Id, request.Topic, item).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Handles an abort request.
+	/// </summary>
+	/// <param name="request">The request message.</param>
+	/// <param name="clientContext">The connection to the router.</param>
+	/// <returns>An optional response message for the router.</returns>
+	protected virtual Task<RmpMessage?> OnAbort(RmpMessage request, ClientContext clientContext)
+	{
+		if (request.PostId == null)
+			throw new ArgumentException("Missing post ID.");
+
+		lock (activePostCancellations)
+		{
+			if (activePostCancellations.TryGetValue((long)request.PostId, out var cts))
+			{
+				cts.Cancel();
+			}
+		}
+		return Task.FromResult<RmpMessage?>(new RmpMessage());
+	}
+
+	/// <summary>
+	/// Handles a progress request.
+	/// </summary>
+	/// <param name="request">The request message.</param>
+	/// <param name="clientContext">The connection to the router.</param>
+	/// <returns>An optional response message for the router.</returns>
+	protected virtual Task<RmpMessage?> OnProgress(RmpMessage request, ClientContext clientContext)
+	{
+		if (request.PostId == null)
+			throw new ArgumentException("Missing post ID.");
+		if (request.Data == null)
+			throw new ArgumentException("Missing data.");
+
+		lock (activePostProgresses)
+		{
+			if (activePostProgresses.TryGetValue((long)request.PostId, out var progress))
+			{
+				progress.Report(request);
+			}
+		}
+		return Task.FromResult<RmpMessage?>(new RmpMessage());
+	}
+
+	/// <summary>
+	/// Handles an init request.
+	/// </summary>
+	/// <param name="request">The request message.</param>
+	/// <param name="clientContext">The connection to the router.</param>
+	/// <returns>An optional response message for the router.</returns>
+	protected virtual async Task<RmpMessage?> OnInit(RmpMessage request, ClientContext clientContext)
+	{
+		if (string.IsNullOrWhiteSpace(request.Topic))
+			throw new ArgumentException("Missing topic.");
+		if (!new Glob(request.Topic).IsFixed)
+			throw new ArgumentException("Topic must not be a pattern.");
+
+		var item = PostItem.FromMessage(request);
+		return await CallPostHandler(null, request.Topic, item).ConfigureAwait(false);
+	}
+
+	private async Task<RmpMessage> CallPostHandler(long? id, string topic, PostItem item)
+	{
+		var cts = new CancellationTokenSource();
+		try
+		{
+			if (id != null)
+			{
+				lock (activePostCancellations)
+				{
+					activePostCancellations[(long)id] = cts;
+				}
+			}
+			var progressSender = new DelegateProgress<JsonNode>(value =>
+			{
+				var progressMessage = new RmpMessage
+				{
+					Action = RmpMessage.Actions.Progress,
+					PostId = id,
+					Data = value
+				};
+				client.SendWithoutResponse(progressMessage).Forget(logger);
+			});
+			JsonNode? result;
+			PostContext postContext = new()
+			{
+				PostItem = item,
+				CancellationToken = cts.Token,
+				Progress = progressSender
+			};
+			if ((item is PostItemSet || item.Exists == null) && postHandlers.TryGetValue(topic, out var postHandler))
+			{
+				result = await postHandler(postContext).ConfigureAwait(false);
+			}
+			else if (item is not PostItemSet && item.Exists != null && existHandlers.TryGetValue(topic, out var existHandler))
+			{
+				result = await existHandler(postContext).ConfigureAwait(false);
+			}
+			else
+			{
+				var handler = PostHandler;
+				if (handler != null)
+					result = await handler(postContext).ConfigureAwait(false);
+				else
+					result = null;
+			}
+			return new RmpMessage
+			{
+				Data = result
+			};
+		}
+		catch (OperationCanceledException) when (cts.IsCancellationRequested)
+		{
+			return RmpMessage.FromError(RemoteError.Aborted, "Aborted on request.");
+		}
+		catch (Exception ex)
+		{
+			return RmpMessage.FromException(ex);
+		}
+		finally
+		{
+			if (id != null)
+			{
+				lock (activePostCancellations)
+				{
+					activePostCancellations.Remove((long)id);
+				}
+				cts.Dispose();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Gets or sets a delegate that is called when a post or init request is received. This handler
+	/// is not called for topics that are being observed with a dedicated handler.
+	/// </summary>
+	public PostHandlerDelegate? PostHandler { get; set; }
+
+	#endregion Request handlers
+}

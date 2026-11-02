@@ -1,0 +1,268 @@
+﻿<!doctype html>
+<html>
+<head>
+	<title>RMP demo</title>
+</head>
+<body>
+	<p>
+		Topic: <input type="text" id="topic" size="20"> &nbsp;
+		Data: <input type="text" id="data" size="20">
+	</p>
+	<p>
+		<button id="observe">Observe</button>
+		<button id="unobserve">Unobserve</button>
+		<button id="post">Post</button>
+		<label><input type="checkbox" id="anonymous">Anonymous</label>
+		<button id="abort" disabled>Abort</button>
+		<button id="post-z" disabled>Post z</button>
+	</p>
+	<p>
+		Name: <input type="text" id="name" size="20">
+	</p>
+	<p>
+		<button id="login">Log in</button>
+		<button id="logout">Log out</button>
+		<button id="http-post">HTTP Post</button>
+	</p>
+	<p>
+		See console for output
+	</p>
+	<ul id="messages">
+	</ul>
+
+	<script src="rmp-client.js"></script>
+	<script>
+		setTimeout(connectRmp, 500);
+
+		async function sleep(ms, abortSignal) {
+			let handler, timeout;
+			try {
+				await new Promise((resolve, reject) => {
+					handler = () => reject(abortSignal.reason);
+					abortSignal?.addEventListener("abort", handler);
+					timeout = setTimeout(resolve, ms);
+				});
+			}
+			finally {
+				abortSignal?.removeEventListener("abort", handler);
+				clearTimeout(timeout);
+			}
+		}
+
+		let client;
+
+		async function connectRmp() {
+			let pingTimeout;
+			client = new RmpClient();
+			client.logMessages = true;
+			client.onConnect = onConnected;
+			client.onClose = onClose;
+			client.onError = onError;
+
+			client.authenticateHandler = event => {
+				if (event.methods.includes("")) {
+					return null;
+				}
+				if (event.methods.includes("password")) {
+					return {
+						userName: "user",
+						password: "password"
+					};
+				}
+			};
+
+			client.onPost = (topic, postItem) => {
+				if (topic === "b")
+					throw new RemoteError("invalidData", "Data is wrong.");
+
+				appendItem(topic + ": " + postItem.data);
+			};
+
+			window.addEventListener("unload", () => {
+				client.close();
+			});
+
+			let wsUrl = location.protocol.replace(/^http/, "ws") + "//" + location.host + "/rmp";
+			wsUrl = "ws://localhost:8000/rmp";
+			console.debug("Connecting to RMP router: " + wsUrl);
+			await client.connect(wsUrl, true);
+
+			await client.watchdog(60);
+
+			await client.observe("a", {
+				handler: async (postItem, abortSignal, reportProgress) => {
+					appendItem("a handler: " + postItem.data);
+					for (let i = 1; i <= 3; i++) {
+						await sleep(1000, abortSignal);
+						reportProgress(i);
+					}
+					appendItem("a handler finished");
+					return "Okay";
+				}
+			});
+			await client.observe("z", {
+				requireAuth: "firefox",
+				handler: postItem => {
+					appendItem("z handler: " + postItem.data);
+				}
+			});
+
+			await client.observeExists("z", {
+				handler: postItem => {
+					console.log("z observer exists:", postItem.exists);
+					document.getElementById("post-z").disabled = !postItem.exists;
+				}
+			});
+
+			function onConnected(event) {
+				if (!event.reconnected) {
+					console.debug("Connected to RMP router");
+				//	pingTimeout = setTimeout(() => {
+				//		let promise = client.ping(5);
+				//		promise.then(onPingComplete, onPingComplete);
+
+				//		setTimeout(() => {
+				//			promise.abort();
+				//		}, 2000);
+				//	}, 3000);
+				}
+				else {
+					if (event.restored) {
+						console.debug("Reconnected to RMP router");
+					}
+					else {
+						console.error("Partially reconnected to RMP router");
+					}
+				}
+			}
+
+			function onClose(event) {
+				console.debug("RmpClient disconnected" + (event.reconnecting ? " (reconnecting...)" : "") + ", wasClean=" + event.wasClean);
+				clearTimeout(pingTimeout);
+			}
+
+			function onError(event) {
+				console.debug("RmpClient error event:", event);
+				console.error("RmpClient error" + (event.reconnecting ? " (reconnecting)" : "") + ": " + event.error);
+			}
+
+			function onPingComplete(response) {
+				if (response instanceof Error || response.error) {
+					console.error("RMP ping failed:", response);
+				}
+				else {
+					console.log("Connection delay: " + Math.round(response.rtt * 10) / 10 + " ms, time difference: " + Math.round(response.diff) + " ms");
+				}
+			}
+		}
+
+		document.getElementById("observe").addEventListener("click", async () => {
+			if (!client?.isConnected) return;
+			let topic = document.getElementById("topic").value;
+			try {
+				let response = await client.observe(topic, { startCount: 1 });
+				console.log("Observe response:", response);
+			}
+			catch (error) {
+				console.error("Observe error:", error);
+			}
+		});
+
+		document.getElementById("unobserve").addEventListener("click", async () => {
+			if (!client?.isConnected) return;
+			let topic = document.getElementById("topic").value;
+			try {
+				let response = await client.unobserve(topic);
+				console.log("Observe response:", response);
+			}
+			catch (error) {
+				console.error("Observe error:", error);
+			}
+		});
+
+		var postPromise;
+
+		document.getElementById("post").addEventListener("click", async () => {
+			if (!client?.isConnected) return;
+			let abortButton = document.getElementById("abort");
+			abortButton.disabled = false;
+			let topic = document.getElementById("topic").value;
+			let data = document.getElementById("data").value;
+			let anonymous = document.getElementById("anonymous").checked;
+			let reportProgress = progressMessage => {
+				console.log(`Post progress from instance ${progressMessage.instance}:`, progressMessage.data);
+			};
+			try {
+				postPromise = client.post(topic, data, { self: true, confirm: true, anonymous: anonymous, progress: reportProgress });
+				let response = await postPromise;
+				console.log("Post response:", response.data);
+			}
+			catch (error) {
+				console.error("Post error:", error);
+			}
+			finally {
+				postPromise = undefined;
+				abortButton.disabled = true;
+			}
+		});
+
+		document.getElementById("abort").addEventListener("click", async () => {
+			postPromise?.abort();
+		});
+
+		function appendItem(text) {
+			let li = document.createElement("li");
+			li.textContent = text;
+			document.getElementById("messages").append(li);
+		}
+
+
+
+		document.getElementById("login").addEventListener("click", async () => {
+			let name = document.getElementById("name").value;
+			try {
+				let response = await fetch("/login/" + name, {
+					method: "POST"
+				});
+				console.log("Login response:", response);
+			}
+			catch (error) {
+				console.error("Login error:", error);
+			}
+		});
+
+		document.getElementById("logout").addEventListener("click", async () => {
+			try {
+				let response = await fetch("/logout", {
+					method: "POST"
+				});
+				console.log("Logout response:", response);
+			}
+			catch (error) {
+				console.error("Logout error:", error);
+			}
+		});
+
+		document.getElementById("http-post").addEventListener("click", async () => {
+			let topic = document.getElementById("topic").value;
+			let data = document.getElementById("data").value;
+			let response = await fetch("/post/" + topic, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json"
+				},
+				body: JSON.stringify(data)
+			});
+			if (response.ok) {
+				let data = await response.json();
+				console.log("HTTP Post response:", data);
+			}
+			else {
+				console.error("HTTP Post error:", response);
+			}
+		});
+
+
+	</script>
+</body>
+</html>

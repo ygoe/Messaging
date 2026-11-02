@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="build.cmd" />
+    <None Remove="run.cmd" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Unclassified.Messaging.Rmp\Unclassified.Messaging.Rmp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\JavaScript\index.html" Link="wwwroot\index.html" />
+    <EmbeddedResource Include="..\JavaScript\rmp-client.js" Link="wwwroot\rmp-client.js" />
+  </ItemGroup>
+
+</Project>

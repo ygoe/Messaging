@@ -1,0 +1,205 @@
+Routed Messaging Protocol (RMP) v2 - Aufgabenliste
+==================================================
+
+Ziele
+-----
+Verwendung in Hausgeist
+Komplexität gegenüber RMP v0/v1 verringern
+Kompatibilität mit .NET Native AOT (kein Reflection)
+	JSON-Lesen mit JsonElement oder Json-Reader für dynamische Typen umsetzen, statt festen Typ zu deserialisieren
+	DeepConvert nicht verwenden
+
+
+Werbung
+-------
+Pub/Sub/RPC: The generic single solution connecting IoT devices, live web UIs and backend, at scale.
+
+
+Anforderungen
+-------------
+Server in C#, Clients in JavaScript und C#
+	später evtl. Client in Python
+keine Federation wie in RMP v1
+	für Skalierung ein Proxy-Konzept verwenden (ähnlich zu Azure SignalR Service)
+Übertragung mit TCP oder WebSocket, einzelne HTTP-Requests
+Transportserialisierung mit JSON (auch für Message-Frames)
+	später evtl. auch MessagePack
+Datensparsamkeit ist nicht extrem wichtig, da IP-Header sowieso den größten Overhead ausmachen
+Handshake zur Identifizierung und Aushandlung der Verbindungsparameter
+Authentifizierung bereits im Handshake (oder per HTTP-Header)
+	keine Unterstützung für Realms; Serverimplementierungen können Domains aus der Anmeldung getrennt behandeln (optional)
+PubSub:
+	Subscribe eines Topics, mit Abruf vergangener und zukünftiger Daten
+	Publish, optional mit Empfangsbestätigung
+RPC:
+	Registrierung einer Funktion, optional mit Priorität oder exklusiv
+	Aufruf, einzelner oder alle Empfänger, warten auf Antwort
+PubSub und RPC zusammenführen, da die Konzepte ähnlich sind
+
+
+Konzepte
+--------
+PubSub auch für RPC tauglich machen
+Observe: ersetzt Subscribe und Register
+	{"id": ..., "action": "observe", "topic": "..."}
+	Abruf gepufferter Ereignisse:
+		{"id": ..., "action": "observe", "topic": "...", "start": ..., "end": ...}
+		{"id": ..., "action": "observe", "topic": "...", "startCount": ..., "endCount": ...}
+		Ereignisse, die eine Bestätigung verlangen, werden nicht gepuffert (z.B. Funktionsaufrufe oder Schreibaufforderungen)
+	kann auch Erscheinen und Verschwinden eines anderen Observers mitteilen:
+		{"id": ..., "action": "observe", "existsTopic": "..."}
+		wird sofort mitgeteilt, falls der Observer bereits/mittlerweile existiert
+	unterstützt Priorität und Exklusivität (hauptsächlich für Funktionsaufrufe):
+		{"id": ..., "action": "observe", "topic": "...", "priority": ..., "exclusive": true}
+	unterstützt Einschränkung der Sender (für Funktionsaufrufe):
+		{"id": ..., "action": "observe", "topic": "...", "requireAuth": "..."}
+		empfängt keine gepufferten Ereignisse, und nur Live-Ereignisse von entsprechend autorisierten Absendern
+	Antwort:
+		{"id": ..., "handle": ..., "added": true/false}
+		{"id": ..., "error": "exists/notauth/..."}
+Unobserve: ersetzt Unsubscribe und Unregister
+	{"id": ..., "action": "unobserve", "topic": "..."}
+	{"id": ..., "action": "unobserve", "existsTopic": "..."}
+	{"id": ..., "action": "unobserve", "handle": ...}
+	Antwort:
+		{"id": ..., "removed": true/false}
+Post: ersetzt Publish und Call
+	Client an Router:
+		{"id": ..., "action": "post", "topic": "..."}
+		{"id": ..., "action": "post", "topic": "...", "data": "..."}
+		{"id": ..., "action": "post", "topic": "...", "data": "...", "time": ...}
+		Optional auch an den Absender, falls Observer:
+			{"id": ..., "action": "post", "topic": "...", "self": true}
+		Optional nur an einen einzelnen Observer senden (hauptsächlich für Funktionsaufrufe):
+			{"id": ..., "action": "post", "topic": "...", "single": true}
+			Es wird der Observer mit der höchsten Priorität und der neuesten Registrierung ausgewählt.
+		Optional nur an Observer mit einem bestimmten Benutzernamen senden:
+			{"id": ..., "action": "post", ..., "user": "..."}
+		Optional eigenen Benutzernamen nicht an den Empfänger weiterleiten:
+			{"id": ..., "action": "post", ..., "anonymous": true}
+		Aufrufer kann eine Bestätigung verlangen:
+			{"id": ..., "action": "post", "topic": "...", "data": "...", "confirm": true}
+			{"id": ..., "action": "post", "topic": "...", "data": [...], "confirm": true}
+			{"id": ..., "action": "post", "topic": "...", "data": [...], "confirm": true, "timeout": ...}
+		Zusammenfassen mehrerer Ereignisse wird nicht gesondert unterstützt. Einfach mehrere Requests direkt nacheinander versenden, mit eigener ID.
+			(werden dann auch einzeln beantwortet ...)
+		Antwort:
+			{"id": ...}
+			{"id": ..., "error": "notfound/notauth/failure/..."}
+		Antwort bei angeforderter Bestätigung (kann mehrere Bestätigungen enthalten, falls es mehrere Observer gab):
+			{"id": ..., "data": [{"data": ...}]}
+				Daten-Array enthält einzelne Antwortnachrichten der Observer, inkl. User und Instance
+			{"id": ..., "data": [{"error": "notfound/notauth/failure/..."}]}
+			einzelne Fehlerangabe bei Problem bereits vor Auswahl der Empfänger:
+				{"id": ..., "error": "notfound/notauth/failure/..."}
+	Router an Client:
+		gleiche Struktur wie bei der Veröffentlichung durch den Client, inkl. Bestätigungsaufforderung
+		zusätzliche Angabe des Absenderbenutzers: (wird vom Router gesetzt und ist vertrauenswürdig)
+			{"id": ..., "action": "post", ..., "user": "..."}
+		Kennzeichnung, dass der Absender der Empfänger ist: (wird für andere Empfänger entfernt)
+			{"id": ..., "action": "post", "topic": "...", "self": true}
+		Benachrichtigung, dass Observer erschienen oder verschwunden ist:
+			{"id": ..., "action": "post", "topic": "...", "exists": true/false}
+		Antwort: gleiche Struktur
+		Antwort bei angeforderter Bestätigung:
+			{"id": ..., "data": ...}
+			{"id": ..., "error": "...", "errorMessage": "..."}
+Init: ersetzt Publish mit initTopic-Angabe (Router zu Observer-Client)
+	{"id": ..., "action": "init", "topic": "...", "items": [{"time": ..., "data": ...}, ...]}
+Abort: ersetzt CancelCall
+	{"id": ..., "action": "abort", "postId": ...}
+	Antwort bestätigt nur die (kooperative) Abbruchaufforderung. Alle Aufrufantworten (ggf. mit "error": "cancelled") werden separat gesendet.
+	Request wird vom Aufrufer zum vorher Aufgerufenen gerichtet (wie Post)
+Progress: ersetzt 1xx-Statuscodes
+	{"id": ..., "action": "progress", "postId": ..., "data": ...}
+	Fortschrittsmeldung vom Aufgerufenen zurück zum Aufrufer, auch für langsam ermittelte Ergebnisse nutzbar
+	Request wird vom Aufgerufenen zu seinem Aufrufer gerichtet (umgekehrte Richtung zu Post/Abort)
+Ping:
+	{"id": ..., "action": "ping"}
+	Antwort enthält die aktuelle Serverzeit in UTC:
+		{"id": ..., "time": ...}
+	Die Client-Implementierung kann die Roundtrip-Zeit messen und die Abweichung der lokalen Systemuhr zur Serverzeit ermitteln:
+		{"id": ..., "time": ..., "diff": ..., "rtt": ...}
+Watchdog:
+	{"id": ..., "action": "watchdog", "interval": ...}
+Antworten enthalten generell kein "action"-Feld und werden über die Request-ID zugeordnet.
+Requests ohne ID können keine Antwort erhalten (wie bei JSON-RPC).
+No-op-Nachrichten enthalten keine ID und kein "action"-Feld:
+	{}
+
+
+Skalierung mit Proxy
+--------------------
+Verteilung vieler Client-Verbindungen auf mehrere Hosts
+Client wird von App zu einem Proxy umgeleitet (per HTTP-Redirect)
+Proxy nimmt z.B. 1000 Client-Verbindungen an und leitet die Nachrichten an die App (Router) über eine einzige Verbindung weiter
+	zusätzliches Feld, um Client-Verbindungen im Router zu unterscheiden: "clientId"
+	Router kennt alle einzelnen Clients und den verbundenen Proxy
+	Authentifizierung aus Handshake weiterleiten, der Rest wird nicht benötigt (Version muss gleich sein, Serialisierung ist unabhängig)
+	Router vergibt dem Proxy während des Setups im Handshake eine Client-ID, die der Proxy für die Weiterleitung verwendet
+	im Router: Proxy-Connection in allen verbundenen ClientContext-Instanzen verwenden
+		bei ValidateConnection (IConnection => ClientContext) auch die Client-ID zur Auswahl berücksichtigen
+	Proxy kann Client-Requests mit Fehlermeldungen beantworten, wenn seine Router-Verbindung getrennt ist (ErrorCode definieren)
+		bei Wiederherstellung der Proxy-Router-Verbindung müssen alle Clients zurückgesetzt oder getrennt werden
+			Reset über speziellen ErrorCode, der vom Proxy an die Clients gesendet wird
+			mit zufälliger Verzögerung zur Entzerrung
+	Proxy kann Ping-Requests selbst beantworten, muss aber ein Noop zum Router weitergeben, um Watchdog-Timeouts zu vermeiden
+	um die Watchdog-Hintergrundlast vom Router zu nehmen, kann der Proxy den Watchdog auch selbst umsetzen und nicht an den Router weiterleiten
+mit 1000 Proxy-Instanzen sind 1 Mio. Clients möglich (Limits variieren)
+Proxy verwendet ein Access-Token, das der Router als Proxy-Instanz erkennt, dann wird die Proxy-Verarbeitung aktiviert
+
+
+Funktionen für später
+---------------------
+Router-Statistiken über Verbindungen (Anzahl, Adressen) und Traffic (Messages und Bytes (nach Action), in/out; inkl. IP-Header?) bereitstellen
+Router-Konfiguration: Anzahl neuer Verbindungen pro Zeit begrenzen
+	darüber hinaus verzögern oder direkt ablehnen und durch Client-Reconnect verzögern (bei WebSocket Abstimmung mit HTTP-Server nötig?)
+MQTT last-will in RMP übernehmen
+Observe-Option: shared-exclusive: Mehrere Observer gemeinsam als exclusive Gruppe, Router wählt einen Empfänger aus (load balancing)
+
+
+Tests
+-----
+Systemtests (C# und Js, mit temporärem Router)
+	Verbindungs-Stream abstrahieren (siehe Loopback-Connection im Router) und Unit-Tests ohne Sockets laufen lassen
+Lasttests:
+	Anzahl der Client-Verbindungen ermitteln
+		Router und Proxy allein
+		Router mit vielen Proxy-Instanzen
+		Erwartung: 100.000 Clients möglich, vielleicht auch 1 Mio. Clients (erfordert aber viele Proxys)
+		Docker-Container für Tests verwenden
+	Anzahl der übertragenen Nachrichten pro Sekunde
+		einfache Nachrichten, Post-Items mit Verteilung an viele Observer, sowie Observe-Änderungen
+
+
+Dokumentation
+-------------
+Readme-Seite für GitHub-Repository
+	Inspiration von WAMP holen: https://en.wikipedia.org/wiki/Web_Application_Messaging_Protocol
+Dokumentation als Markdown-Dokument erstellen (an RMP-v1-Spezifikation orientieren)
+	Dokumentation selbst schreiben, keine API-Referenz, nur Erklärungen und Beispiele (kein guter API-Ref-Generator verfügbar)
+	API des JavaScript-Clients beschreiben, auch Struktur der Rückgabewerte (.data[0].data oder errorMessage usw.)
+
+
+Packaging
+---------
+NuGet-Pakete
+npm-Paket für JavaScript-Client erstellen (siehe RMPv1)
+	auf npmjs veröffentlichen
+Node-RED-Paket erstellen (siehe RMPv1)
+	auf npmjs veröffentlichen
+
+
+Tools
+-----
+RmpShell aus v1 übernehmen
+	Console-Hilfsklasse für Linux anpassen oder neu erstellen, evtl. ganzen Text-GUI-Rahmen erstellen
+		ConsoleShell für Linux anpassen - https://stackoverflow.com/a/60782732 - https://www.google.com/search?q=console.readkey+linux+blocks
+	Konfigurationsdatei im Benutzerverzeichnis
+		erlaubt Angabe von Batch-Include-Verzeichnissen und Speichern der Command-Historie über Programmstarts hinweg
+	Generatorfunktionen im Hintergrund laufen lassen und konfigurierbar machen
+		Änderungen an einzelnen laufenden Funktionen per Befehl
+	Playback im Hintergrund laufen lassen und anhaltbar machen
+		Befehle pause, resume
+		Befehl stop beendet Playback komplett
+	Strg+R zum sofortigen Wiederverbinden
