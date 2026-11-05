@@ -425,7 +425,8 @@ public class MessagingCore
 			clientContext.AwaitedResponses[(long)message.Id] = tcs;
 		}
 
-		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+			clientContext.HandshakeSerializer?.MessageSerializationType);
 		byte[] bytes = clientContext.MessageSerializer.Serialize(message);
 		if (logger != null)
 			clientContext.MessageSerializer.Log(true, message, bytes, logger);
@@ -464,7 +465,8 @@ public class MessagingCore
 
 		message.Id = null;
 
-		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+			clientContext.HandshakeSerializer?.MessageSerializationType);
 		byte[] bytes = clientContext.MessageSerializer.Serialize(message);
 		if (logger != null)
 			clientContext.MessageSerializer.Log(true, message, bytes, logger);
@@ -650,7 +652,10 @@ public class MessagingCore
 					}
 					else
 					{
-						clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+						// The handshake can be marked complete while the handshake thread still
+						// sends its last message and has not set the serializer yet
+						clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+							clientContext.HandshakeSerializer?.MessageSerializationType);
 						length = clientContext.MessageSerializer.GetMessageLength(buffer, logger);
 						//logger?.LogTrace($"Message length: {length}");
 					}
@@ -840,6 +845,11 @@ public class MessagingCore
 		{
 			clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
 				clientContext.HandshakeSerializer.MessageSerializationType);
+			// The send path and the receive path can both get here, and only one runs the completion
+			if (!clientContext.TryStartHandshakeCompletion())
+			{
+				return;
+			}
 			// Raise event to allow for connection initialisation before public awaiters
 			var task = connectionHandler?.Invoke(ConnectionState.HandshakeComplete, clientContext);
 			if (task != null)
@@ -854,7 +864,8 @@ public class MessagingCore
 
 	private async Task<bool> HandleMessage(byte[] bytes, ClientContext clientContext)
 	{
-		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+			clientContext.HandshakeSerializer?.MessageSerializationType);
 		IMessage message;
 		try
 		{
@@ -995,7 +1006,8 @@ public class MessagingCore
 
 	private async Task SendError(ClientContext clientContext, long? messageId, RemoteError code, string? message)
 	{
-		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(null);
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+			clientContext.HandshakeSerializer?.MessageSerializationType);
 		var response = clientContext.MessageSerializer.CreateMessage();
 		response.Id = messageId;
 		response.SetError(code, message);

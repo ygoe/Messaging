@@ -19,6 +19,7 @@ public class ClientContext
 
 	private readonly SemaphoreSlim handshakeReceivedSignal = new(0);
 	private readonly TaskCompletionSource handshakeCompleteTcs = new();
+	private int isHandshakeCompletionStarted;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ClientContext"/> class.
@@ -71,6 +72,20 @@ public class ClientContext
 	/// valid if a <see cref="HandshakeSerializer"/> is set.
 	/// </summary>
 	public Task WhenHandshakeComplete => handshakeCompleteTcs.Task;
+
+	/// <summary>
+	/// Determines whether the caller is the first to complete the handshake of this connection.
+	/// </summary>
+	/// <remarks>
+	/// The thread that sends the handshake and the thread that receives it both check for the
+	/// completed handshake after their step, and both can see it when the final message is processed
+	/// while the other thread is still finishing its step. Only one of them may run the completion.
+	/// </remarks>
+	/// <returns>true for the first call; otherwise, false.</returns>
+	internal bool TryStartHandshakeCompletion()
+	{
+		return Interlocked.Exchange(ref isHandshakeCompletionStarted, 1) == 0;
+	}
 
 	/// <summary>
 	/// Called when the handshake is complete.
