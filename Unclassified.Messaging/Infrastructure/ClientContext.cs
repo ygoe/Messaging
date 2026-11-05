@@ -17,7 +17,7 @@ public class ClientContext
 	/// </summary>
 	protected readonly MessagingCore messagingCore;
 
-	private TaskCompletionSource handshakeContinueTcs = new();
+	private readonly SemaphoreSlim handshakeReceivedSignal = new(0);
 	private readonly TaskCompletionSource handshakeCompleteTcs = new();
 
 	/// <summary>
@@ -42,14 +42,28 @@ public class ClientContext
 	/// </summary>
 	public IHandshakeSerializer? HandshakeSerializer { get; set; }
 
-	internal Task WhenHandshakeContinue => handshakeContinueTcs.Task;
+	/// <summary>
+	/// Waits until a handshake message has been received and validated.
+	/// </summary>
+	/// <param name="timeout">The time to wait.</param>
+	/// <returns>true if a message was received, false if the time has run out.</returns>
+	internal Task<bool> WaitForHandshakeReceived(TimeSpan timeout)
+	{
+		return handshakeReceivedSignal.WaitAsync(timeout);
+	}
 
 	/// <summary>
-	/// Called when the handshake should continue with the next step.
+	/// Called when a handshake message has been received and validated.
 	/// </summary>
-	internal void HandshakeContinue()
+	/// <remarks>
+	/// The messages are received on another thread than the one that runs the handshake steps, and a
+	/// message can arrive before that thread starts waiting for it. So the signal is counted and stays
+	/// until it is waited for. On a loopback connection, a lost signal would never recover because the
+	/// connection cannot be reopened after the handshake timeout.
+	/// </remarks>
+	internal void HandshakeReceived()
 	{
-		Interlocked.Exchange(ref handshakeContinueTcs, new()).TrySetResult();
+		handshakeReceivedSignal.Release();
 	}
 
 	/// <summary>

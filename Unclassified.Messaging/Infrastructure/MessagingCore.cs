@@ -249,7 +249,7 @@ public class MessagingCore
 		double factor = reconnectDelayFactor;
 		// Add a small random jitter to the delay factor to avoid many clients reconnecting
 		// synchronously all at once after a router outage:
-		// factor := factor^(1…1.5)
+		// factor := factor^(1â€¦1.5)
 		factor = Math.Pow(factor, Random.Shared.NextDouble() / 2 + 1);
 		reconnectDelay = Math.Min((int)Math.Round(reconnectDelay * factor), reconnectMaxDelayMs);
 
@@ -761,20 +761,14 @@ public class MessagingCore
 		try
 		{
 			logger?.LogTrace("Waiting for handshake...");
-			var handshakeContinueTask = clientContext.WhenHandshakeContinue;
-			Task[] tasks =
-			[
-				handshakeContinueTask,
-				Task.Delay(clientContext.HandshakeSerializer!.Timeout),
-				disconnectTask
-			];
-			await Task.WhenAny(tasks).ConfigureAwait(false);
+			var receivedTask = clientContext.WaitForHandshakeReceived(clientContext.HandshakeSerializer!.Timeout);
+			await Task.WhenAny(receivedTask, disconnectTask).ConfigureAwait(false);
 			if (disconnectTask.IsCompleted)
 			{
 				// Disconnected before handshake was completed
 				return false;
 			}
-			if (!handshakeContinueTask.IsCompleted)
+			if (!await receivedTask.ConfigureAwait(false))
 			{
 				// Handshake timeout: drop connection and retry as usual
 				logger?.LogWarning("Handshake timeout from {Address}. Closing connection.", clientContext.Connection.Address);
@@ -829,6 +823,7 @@ public class MessagingCore
 		try
 		{
 			bool continueConnection = await clientContext.HandshakeSerializer.ValidateReceivedHandshake(clientContext).ConfigureAwait(false);
+			clientContext.HandshakeReceived();
 			await HandshakeStep(clientContext).ConfigureAwait(false);
 			return continueConnection;
 		}
@@ -841,7 +836,6 @@ public class MessagingCore
 
 	private async Task HandshakeStep(ClientContext clientContext)
 	{
-		clientContext.HandshakeContinue();
 		if (clientContext.HandshakeSerializer!.IsHandshakeComplete)
 		{
 			clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
