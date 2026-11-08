@@ -972,7 +972,7 @@ public class RmpRouter : IAsyncDisposable
 	///   collection is returned.</param>
 	/// <param name="startTime">The earliest time to get items from. If unset, no items are looked up by time.</param>
 	/// <param name="endTime">The latest time to get items up to. If unset, there is no end time limit.</param>
-	/// <param name="startCount">The number of additional items to get before <paramref name="startTime"/> or now.</param>
+	/// <param name="startCount">The number of additional items to get before <paramref name="startTime"/>; if that is unset, the latest items up to <paramref name="endTime"/> or now.</param>
 	/// <param name="endCount">The number of additional items to get after <paramref name="endTime"/>.</param>
 	/// <returns>The post items.</returns>
 	public IEnumerable<PostItem> GetTopicItems(string topic, DateTime? startTime, DateTime? endTime, int startCount, int endCount)

@@ -101,9 +101,8 @@ public class MemoryTopicBuffer : ITopicBuffer
 			}
 			if (startIndex > endIndex)
 			{
-				startIndex = endIndex + 1;
-				if (startIndex > items.Count)
-					startIndex = items.Count;
+				// No items lie between the times: the start count reaches back from the end time
+				startIndex = endIndex;
 			}
 			startIndex -= startCount;
 			endIndex += endCount;
