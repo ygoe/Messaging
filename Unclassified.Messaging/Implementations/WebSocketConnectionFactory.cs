@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using Unclassified.Messaging.Abstractions;
@@ -35,11 +36,18 @@ public class WebSocketConnectionFactory : IConnectionFactory
 	/// </summary>
 	public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+	/// <summary>
+	/// Gets or sets the cookies to send with the connection request, e.g. a session cookie from a
+	/// preceding login.
+	/// </summary>
+	public CookieContainer? Cookies { get; set; }
+
 	/// <inheritdoc/>
 	public async Task<IConnection> CreateConnection(CancellationToken cancellationToken)
 	{
 		var webSocket = new ClientWebSocket();
 		webSocket.Options.AddSubProtocol("rmp");
+		webSocket.Options.Cookies = Cookies;
 
 		using (var timeoutCts = new CancellationTokenSource(ConnectTimeout))
 		using (var anyCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token))

@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Abstractions;
@@ -130,12 +131,14 @@ public class RmpClient : IAsyncDisposable
 	/// Starts connecting to the RMP router over a web socket connection.
 	/// </summary>
 	/// <param name="uri">The address of the router to connect to.</param>
-	public void ConnectWebSocket(string uri)
+	/// <param name="cookies">The cookies to send with each connection request, e.g. a session
+	///   cookie from a preceding login.</param>
+	public void ConnectWebSocket(string uri, CookieContainer? cookies = null)
 	{
 		if (clientTask != null)
 			throw new InvalidOperationException("The client was already started.");
 
-		var connectionFactory = new WebSocketConnectionFactory(uri);
+		var connectionFactory = new WebSocketConnectionFactory(uri) { Cookies = cookies };
 		clientTask = client.RunClient(connectionFactory);
 	}
 
