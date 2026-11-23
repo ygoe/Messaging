@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Infrastructure;
 using Unclassified.Messaging.Rmp;
 
@@ -75,6 +77,35 @@ public sealed class RmpRouterShould
 		Assert.IsTrue(connectLoops.All(loop => loop.IsCompletedSuccessfully));
 	}
 
+	// The observer loop of a client goes round once more after the client has disconnected while a
+	// post to it waited for its confirmation. By then the client's notification CTS is disposed.
+	[TestMethod]
+	public async Task EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost()
+	{
+		var logger = new ErrorCollectingLogger();
+		var router = new RmpRouter(logger: logger);
+		var client = router.GetClient();
+		var handlerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		await client.Observe(
+			"test.1",
+			handler: async _ =>
+			{
+				handlerEntered.TrySetResult();
+				await Task.Delay(Timeout.Infinite, testContext.CancellationTokenSource.Token);
+				return null;
+			},
+			cancellationToken: testContext.CancellationTokenSource.Token);
+		var post = router.Post("test.1", confirm: true);
+		await handlerEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationTokenSource.Token);
+
+		await router.DisposeAsync();
+		await post.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationTokenSource.Token);
+		// The observer loop ends on the thread pool after the disconnect
+		await Task.Delay(200, testContext.CancellationTokenSource.Token);
+
+		Assert.AreEqual("", string.Join(Environment.NewLine, logger.Errors));
+	}
+
 	private async Task ConnectInternalClients(int count)
 	{
 		for (int i = 0; i < count; i++)
@@ -82,6 +113,31 @@ public sealed class RmpRouterShould
 			await using var router = new RmpRouter();
 			await router.GetClient().Connected
 				.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationTokenSource.Token);
+		}
+	}
+
+	/// <summary>
+	/// A logger that keeps the messages of all errors.
+	/// </summary>
+	private sealed class ErrorCollectingLogger : ILogger<RmpRouter>
+	{
+		private readonly ConcurrentQueue<string> errors = new();
+
+		public IEnumerable<string> Errors => errors;
+
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+		public bool IsEnabled(LogLevel logLevel) => true;
+
+		public void Log<TState>(
+			LogLevel logLevel,
+			EventId eventId,
+			TState state,
+			Exception? exception,
+			Func<TState, Exception?, string> formatter)
+		{
+			if (logLevel >= LogLevel.Error)
+				errors.Enqueue(formatter(state, exception));
 		}
 	}
 

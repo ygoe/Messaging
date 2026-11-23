@@ -419,31 +419,47 @@ public class MessagingCore
 			long id = clientContext.GetNextMessageId();
 			message.Id = id;
 		}
+		long messageId = (long)message.Id;
 		var tcs = new TaskCompletionSource<IMessage>();
 		lock (clientContext.AwaitedResponses)
 		{
-			clientContext.AwaitedResponses[(long)message.Id] = tcs;
+			// A response can only arrive on the connection that the request was sent on
+			if (clientContext.AreResponsesClosed)
+				throw CreateConnectionClosedException();
+			clientContext.AwaitedResponses[messageId] = tcs;
 		}
 
-		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
-			clientContext.HandshakeSerializer?.MessageSerializationType);
-		byte[] bytes = clientContext.MessageSerializer.Serialize(message);
-		if (logger != null)
-			clientContext.MessageSerializer.Log(true, message, bytes, logger);
-		clientContext.LastTrafficTime = DateTime.UtcNow;
-		clientContext.LastSentTime = DateTime.UtcNow;
-		await clientContext.Connection.SendMessage(bytes, cancellationToken).ConfigureAwait(false);
-		if (sendHandler != null)
-			await sendHandler(clientContext).ConfigureAwait(false);
-
-		logger?.LogTrace("Waiting for response with ID {Id}...", message.Id);
-		IMessage response;
-		using (cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken)))
+		try
 		{
-			response = await tcs.Task.ConfigureAwait(false);
+			clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+				clientContext.HandshakeSerializer?.MessageSerializationType);
+			byte[] bytes = clientContext.MessageSerializer.Serialize(message);
+			if (logger != null)
+				clientContext.MessageSerializer.Log(true, message, bytes, logger);
+			clientContext.LastTrafficTime = DateTime.UtcNow;
+			clientContext.LastSentTime = DateTime.UtcNow;
+			await clientContext.Connection.SendMessage(bytes, cancellationToken).ConfigureAwait(false);
+			if (sendHandler != null)
+				await sendHandler(clientContext).ConfigureAwait(false);
+
+			logger?.LogTrace("Waiting for response with ID {Id}...", messageId);
+			IMessage response;
+			using (cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken)))
+			{
+				response = await tcs.Task.ConfigureAwait(false);
+			}
+			logger?.LogTrace("Got response with ID {Id}: {Response}", messageId, response);
+			return response;
 		}
-		logger?.LogTrace("Got response with ID {Id}: {Response}", message.Id, response);
-		return response;
+		finally
+		{
+			// Nothing to do after a response arrived, but a failed send or a cancelled wait leaves
+			// the entry behind
+			lock (clientContext.AwaitedResponses)
+			{
+				clientContext.AwaitedResponses.Remove(messageId);
+			}
+		}
 	}
 
 	/// <summary>
@@ -744,18 +760,24 @@ public class MessagingCore
 			{
 				serverClients.Remove(clientContext.Connection);
 			}
-			// Cancel all awaited responses from this connection
-			lock (clientContext.AwaitedResponses)
+		}
+
+		// Fail all awaited responses from this connection. They can no longer arrive, also not after
+		// the client has reconnected, because that is a new connection.
+		lock (clientContext.AwaitedResponses)
+		{
+			clientContext.AreResponsesClosed = true;
+			foreach (var tcs in clientContext.AwaitedResponses.Values)
 			{
-				foreach (var kvp in clientContext.AwaitedResponses)
-				{
-					clientContext.AwaitedResponses.Remove(kvp.Key);
-					kvp.Value.TrySetExceptionAsync(new Exception("Connection closed"));
-				}
-				clientContext.AwaitedResponses.TrimExcess();
+				tcs.TrySetExceptionAsync(CreateConnectionClosedException());
 			}
+			clientContext.AwaitedResponses.Clear();
+			clientContext.AwaitedResponses.TrimExcess();
 		}
 	}
+
+	private static InvalidOperationException CreateConnectionClosedException() =>
+		new("The connection has been closed before a response was received.");
 
 	#endregion Connection methods
 

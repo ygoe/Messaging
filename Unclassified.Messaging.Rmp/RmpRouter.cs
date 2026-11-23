@@ -262,11 +262,25 @@ public class RmpRouter : IAsyncDisposable
 	/// <returns>The task object representing the asynchronous operation.</returns>
 	private async Task NotifyObserver(RmpClientContext observerClientContext)
 	{
+		// The client context disposes its CTS when the client disconnects, which can happen while a
+		// pass of this loop still sends to the client. The token stays usable after that and the
+		// context cancels it before disposing it, so the next wait ends with a cancellation.
+		CancellationToken stopToken;
+		try
+		{
+			stopToken = observerClientContext.NotifySubscribersCts.Token;
+		}
+		catch (ObjectDisposedException)
+		{
+			// The client has already disconnected
+			return;
+		}
+
 		while (true)
 		{
 			try
 			{
-				await observerClientContext.NotifyObserversEvent.WaitAsync(observerClientContext.NotifySubscribersCts.Token).ConfigureAwait(false);
+				await observerClientContext.NotifyObserversEvent.WaitAsync(stopToken).ConfigureAwait(false);
 			}
 			catch (OperationCanceledException)
 			{

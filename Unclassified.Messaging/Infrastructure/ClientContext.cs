@@ -107,6 +107,12 @@ public class ClientContext
 	internal Dictionary<long, TaskCompletionSource<IMessage>> AwaitedResponses { get; } = [];
 
 	/// <summary>
+	/// Indicates whether the connection is closed and no responses can arrive anymore. Only
+	/// accessed while <see cref="AwaitedResponses"/> is locked.
+	/// </summary>
+	internal bool AreResponsesClosed { get; set; }
+
+	/// <summary>
 	/// Gets the next request message ID for the connection.
 	/// </summary>
 	/// <returns>The next message ID.</returns>
