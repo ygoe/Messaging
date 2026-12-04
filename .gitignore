@@ -1,5 +1,6 @@
-.archive/
-artifacts/
+# Launch and deployment configuration
+nuget.config
+nuget_push.cmd
 
 # User-specific files
 .vs/
@@ -8,6 +9,7 @@ artifacts/
 *.sln.docstates
 
 # Build results
+artifacts/
 [Dd]ebug/
 [Rr]elease/
 x64/

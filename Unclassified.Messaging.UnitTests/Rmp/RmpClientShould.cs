@@ -45,7 +45,7 @@ public sealed class RmpClientShould
 
 		await client.DisposeAsync();
 
-		await Assert.ThrowsExceptionAsync<InvalidOperationException>(
+		await Assert.ThrowsExactlyAsync<InvalidOperationException>(
 			() => post.WaitAsync(TimeSpan.FromSeconds(5), testContext.CancellationTokenSource.Token));
 	}
 }

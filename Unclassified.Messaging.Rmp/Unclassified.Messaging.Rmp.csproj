@@ -1,25 +1,40 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFrameworks>net9.0;net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <DebugSymbols>true</DebugSymbols>
     <DebugType>embedded</DebugType>
     <EmbedAllSources>true</EmbedAllSources>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NuGetAudit>true</NuGetAudit>
+
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
-    <Version>2.0.0-dev</Version>
-    <Description>A Routed Messaging Protocol (RMP) version 2 client and server implementation based on the extensible Unclassified.Messaging library.</Description>
-    <Copyright>Yves Goergen</Copyright>
+    <PackageId>Unclassified.Messaging.Rmp</PackageId>
     <Authors>Yves Goergen</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>A Routed Messaging Protocol (RMP) version 2 client and server implementation based on the extensible Unclassified.Messaging library</Description>
+    <Copyright>Yves Goergen</Copyright>
     <PackageTags>network messaging async client server protocol rmp pubsub rpc websocket websockets realtime real-time web iot iiot communication</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>Images\rmp_128.png</PackageIcon>
-    <NuGetAudit>true</NuGetAudit>
-    <NuGetAuditLevel>moderate</NuGetAuditLevel>
+    <RepositoryUrl>https://github.com/ygoe/Messaging</RepositoryUrl>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Unclassified.NetRevisionTask" Version="0.4.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="Images\rmp_128.png" Pack="true" PackagePath="Images\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Unclassified.Messaging.UnitTests" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.16" />
@@ -27,10 +42,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Unclassified.Messaging\Unclassified.Messaging.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Update="Images\rmp_128.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 
 </Project>

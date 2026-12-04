@@ -4,7 +4,7 @@ Routed Messaging Protocol (RMP) v2 - Aufgabenliste
 Ziele
 -----
 Verwendung in Hausgeist
-Komplexität gegenüber RMP v0/v1 verringern
+Komplexität gegenüber RMP v1 verringern
 Kompatibilität mit .NET Native AOT (kein Reflection)
 	JSON-Lesen mit JsonElement oder Json-Reader für dynamische Typen umsetzen, statt festen Typ zu deserialisieren
 	DeepConvert nicht verwenden
