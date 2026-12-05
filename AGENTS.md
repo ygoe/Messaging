@@ -114,6 +114,23 @@ Connection setup and teardown are highly concurrent: handshake completion can be
 - Write log messages as message templates with named placeholders in PascalCase, never with string interpolation, and without a trailing period. A log message is a single statement: join a second part with a comma or semicolon instead of starting a new sentence. Refer to an entity by its name in escaped quotes (`"Client \"{UserName}\" observes topic \"{Topic}\""`).
 - Write exception messages as a short sentence that names the problem and ends with a period: `"Missing topic."`, `"The client was already started."`. An exception message is sent to the remote side in an error response, so it must not contain anything that the other side must not see.
 
+## JavaScript coding guidelines
+
+- Tabs for indentation, double quotes for strings and a semicolon after each statement. Use a template literal for a string with embedded values.
+- An opening brace stays on the line of its statement. `else`, `catch` and `finally` start a new line after the closing brace. Braces around single-line bodies follow the same rules as in C#.
+  ```js
+  if (confirmation === "OK") {
+  	isHandshakeComplete = true;
+  	onConnected();
+  }
+  else {
+  	console.error("Negative handshake confirmation:", confirmation);
+  	webSocket.close();
+  }
+  ```
+- Declare variables with `let`. Use `const` only for values that are constant by meaning, such as limits, sizes and the protocol's action names (`const actionObserve = "observe";`), not for every variable that happens not to be reassigned.
+- Compare with `===` and `!==`. The only loose comparison is `== null` / `!= null`, which tests for both `null` and `undefined`. Where values of different types have to be compared, such as an option that the caller may pass as a string, convert one of them explicitly (`+options.startCount`) instead of relying on `==`. Use `?.` and `??` for values that may be missing.
+
 ## General coding guidelines
 
 - Code symbols (classes, functions, variables etc.), log messages (`ILogger`) and exception messages in English only.
@@ -165,9 +182,23 @@ Connection setup and teardown are highly concurrent: handshake completion can be
 	- why something a reader would expect to find is deliberately absent
 - Prefer explaining why over what. The test is whether a reader could recover the sentence at a glance from the body itself; if they could, cut it.
 - When adding or changing a public, protected or exported member, give it a comment that at least states what it does. Also describe private members where it provides value and cannot easily be derived from the code. Prefer a more descriptive name over a simple description, e.g. `awaitedResponses` instead of `responses` with a comment stating "the responses that are awaited".
+
+#### Function and class header comments in C#
+
 - Use XML doc comments with a `<summary>` element for the most important part and an optional `<remarks>` for details or the why. `<param>` and `<returns>` may be omitted if obvious from the names; but must be complete if used. An `async Task` method without a true return value needs no `<returns>`. Keep `<param>` tags and contents in one line and indent wrapped lines with two spaces. Use `<para>` for longer remarks.
 - In XML doc comments, refer to types and members with `<see cref="..."/>` and to parameters with `<paramref name="..."/>` (or `<typeparamref name="..."/>`), so the references follow renames.
 - The libraries generate their XML documentation file (`GenerateDocumentationFile`), so the build warns about a public or protected member without a doc comment (CS1591), an ambiguous or unresolved `cref` (CS0419, CS1574) and a `<param>` tag that does not match the parameters (CS1572, CS1573). A change adds none of these warnings to the members it touches.
+
+#### Function header comments in JavaScript
+
+- Put a function's header comment as `//` lines directly above the function, not as JSDoc, worded as the comment policy says for header comments. Describe a parameter that needs it on a line of its own as `name: description` or `name (type): description` (with common types: bool, int, float, string, object, array, function, any, or a class name such as `Date`). Where different types are accepted, put the name on a line of its own and each type with its description on an indented line below it. The properties of an options object follow their parameter as `- name (type): description` lines.
+  ```js
+  // Reports an event to the diagnostic callback.
+  //
+  // name (string): The event name.
+  // detail (object): Additional data about the event. Optional.
+  function diagnostic(name, detail) {
+  ```
 
 ## Unit test guidelines
 
