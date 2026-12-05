@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Infrastructure;
 using Unclassified.Messaging.Rmp;
@@ -6,8 +7,8 @@ using Unclassified.Messaging.Rmp;
 namespace Unclassified.Messaging.UnitTests.Rmp;
 
 /// <summary>
-/// Tests how the router treats posts that run during its disposal, and the connection of its
-/// internal client.
+/// Tests how the router treats posts that its preprocessing discards or that run during its
+/// disposal, and the connection of its internal client.
 /// </summary>
 [TestClass]
 public sealed class RmpRouterShould
@@ -38,7 +39,7 @@ public sealed class RmpRouterShould
 		await router.Post(
 			"test.1",
 			data: 1,
-			abortCancellationToken: testContext.CancellationTokenSource.Token);
+			abortCancellationToken: testContext.CancellationToken);
 
 		Assert.IsFalse(router.HasTopicBuffer("test.1"));
 	}
@@ -52,12 +53,66 @@ public sealed class RmpRouterShould
 		{
 			await router.Post(
 				$"test.{i}",
-				abortCancellationToken: testContext.CancellationTokenSource.Token);
+				abortCancellationToken: testContext.CancellationToken);
 		}
 
 		await router.DisposeAsync();
 
 		Assert.AreEqual(topicCount, router.DisposedCount);
+	}
+
+	/// <summary>
+	/// Checks that an item that the preprocessing discards does not reach an observer, also when
+	/// the post requests a confirmation.
+	/// </summary>
+	[TestMethod]
+	public async Task DispatchNoConfirmedPostDiscardedByPreprocessing()
+	{
+		await using var router = new DiscardingRouter();
+		var client = router.GetClient();
+		var receivedItems = new ConcurrentQueue<PostItem>();
+		await client.Observe(
+			"test.1",
+			handler: context =>
+			{
+				receivedItems.Enqueue(context.PostItem);
+				return Task.FromResult<JsonNode?>(null);
+			},
+			cancellationToken: testContext.CancellationToken);
+
+		await client.Post(
+			"test.1",
+			data: 1,
+			self: true,
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(5),
+			cancellationToken: testContext.CancellationToken);
+
+		Assert.IsEmpty(receivedItems);
+	}
+
+	/// <summary>
+	/// Checks that a confirmed post whose item the preprocessing discards gets an empty result set.
+	/// </summary>
+	[TestMethod]
+	public async Task ConfirmDiscardedPostWithEmptyResults()
+	{
+		await using var router = new DiscardingRouter();
+		var client = router.GetClient();
+		await client.Observe(
+			"test.1",
+			handler: _ => Task.FromResult<JsonNode?>(1),
+			cancellationToken: testContext.CancellationToken);
+
+		var response = await client.Post(
+			"test.1",
+			data: 1,
+			self: true,
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(5),
+			cancellationToken: testContext.CancellationToken);
+
+		Assert.IsEmpty(response.Data!.AsArray());
 	}
 
 	/// <remarks>
@@ -71,7 +126,7 @@ public sealed class RmpRouterShould
 		var connectLoops = Enumerable.Range(0, 64)
 			.Select(_ => Task.Run(
 				() => ConnectInternalClients(20),
-				testContext.CancellationTokenSource.Token))
+				testContext.CancellationToken))
 			.ToArray();
 
 		await Task.WhenAll(connectLoops);
@@ -95,17 +150,17 @@ public sealed class RmpRouterShould
 			handler: async _ =>
 			{
 				handlerEntered.TrySetResult();
-				await Task.Delay(Timeout.Infinite, testContext.CancellationTokenSource.Token);
+				await Task.Delay(Timeout.Infinite, testContext.CancellationToken);
 				return null;
 			},
-			cancellationToken: testContext.CancellationTokenSource.Token);
+			cancellationToken: testContext.CancellationToken);
 		var post = router.Post("test.1", confirm: true);
-		await handlerEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationTokenSource.Token);
+		await handlerEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
 
 		await router.DisposeAsync();
-		await post.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationTokenSource.Token);
+		await post.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
 		// The observer loop ends on the thread pool after the disconnect
-		await Task.Delay(200, testContext.CancellationTokenSource.Token);
+		await Task.Delay(200, testContext.CancellationToken);
 
 		Assert.AreEqual("", string.Join(Environment.NewLine, logger.Errors));
 	}
@@ -116,7 +171,7 @@ public sealed class RmpRouterShould
 		{
 			await using var router = new RmpRouter();
 			await router.GetClient().Connected
-				.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationTokenSource.Token);
+				.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
 		}
 	}
 
@@ -143,6 +198,18 @@ public sealed class RmpRouterShould
 			if (logLevel >= LogLevel.Error)
 				errors.Enqueue(formatter(state, exception));
 		}
+	}
+
+	/// <summary>
+	/// A router whose preprocessing discards every post item.
+	/// </summary>
+	private sealed class DiscardingRouter : RmpRouter
+	{
+		protected override Task<bool> PreProcessPostItem(
+			PostItem item,
+			RmpMessage request,
+			ClientContext clientContext) =>
+			Task.FromResult(false);
 	}
 
 	/// <summary>

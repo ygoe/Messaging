@@ -738,8 +738,13 @@ public class RmpRouter : IAsyncDisposable
 			item.Confirm = false;
 
 		bool doProcess = await PreProcessPostItem(item, request, rmpClientContext).ConfigureAwait(false);
-		if (!doProcess && !request.Confirm)
-			return new RmpMessage();
+		if (!doProcess)
+		{
+			// A discarded item reaches no observer, so a requested confirmation has no results
+			return request.Id != null && request.Confirm ?
+				new RmpMessage { Data = new JsonArray() } :
+				new RmpMessage();
+		}
 
 		var confirmationResponses = new List<Task<RmpMessage>>();
 		CancellationTokenSource? timeoutCts = null;
@@ -1424,6 +1429,10 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The original request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>true to continue processing the item; false to discard the item.</returns>
+	/// <remarks>
+	/// A discarded item is neither buffered nor dispatched. If the post requests a confirmation, it
+	/// gets an empty result set, as if no observer had received the item.
+	/// </remarks>
 	protected virtual Task<bool> PreProcessPostItem(
 		PostItem item, RmpMessage request, ClientContext clientContext)
 	{
