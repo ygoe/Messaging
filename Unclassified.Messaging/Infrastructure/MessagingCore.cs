@@ -31,7 +31,7 @@ public class MessagingCore
 	private readonly Func<ClientContext, Task>? sendHandler;
 	private readonly Func<ClientContext, Task>? receiveHandler;
 
-	private readonly MessagingOptions? messagingOptions;
+	private readonly MessagingOptions messagingOptions;
 	private readonly ILogger? logger;
 
 	/// <summary>
@@ -57,10 +57,10 @@ public class MessagingCore
 
 	private readonly int maxReceiveSize;
 
-	private readonly int reconnectMinDelayMs = 500;
-	private readonly int reconnectMaxDelayMs = 30000;
-	private readonly double reconnectDelayFactor = 1.2;
-	private readonly int reconnectResetAfterConnectionDurationMs = 0;
+	private readonly int reconnectMinDelayMs;
+	private readonly int reconnectMaxDelayMs;
+	private readonly double reconnectDelayFactor;
+	private readonly int reconnectResetAfterConnectionDurationMs;
 	private int reconnectDelay;
 
 	/// <summary>
@@ -86,7 +86,8 @@ public class MessagingCore
 	/// <param name="connectionHandler">A callback function that is called for connection events.</param>
 	/// <param name="sendHandler">A callback function that is called whenever data was sent.</param>
 	/// <param name="receiveHandler">A callback function that is called whenever data was received.</param>
-	/// <param name="options">Options.</param>
+	/// <param name="options">Options; if null, the default values of <see cref="MessagingOptions"/>
+	///   apply.</param>
 	/// <param name="logger">A logger instance.</param>
 	public MessagingCore(
 		ClientContextFactory clientContextFactory,
@@ -104,17 +105,15 @@ public class MessagingCore
 		this.connectionHandler = connectionHandler;
 		this.sendHandler = sendHandler;
 		this.receiveHandler = receiveHandler;
-		messagingOptions = options;
+		messagingOptions = options ?? new MessagingOptions();
 		this.logger = logger;
 
-		if (options != null)
-		{
-			maxReceiveSize = Math.Max(0, options.MaxReceiveSize);
-			reconnectMinDelayMs = Math.Max(500, options.ReconnectMinDelayMs);
-			reconnectMaxDelayMs = Math.Max(reconnectMinDelayMs, options.ReconnectMaxDelayMs);
-			reconnectDelayFactor = Math.Clamp(options.ReconnectDelayFactor, 1, 100);
-			reconnectResetAfterConnectionDurationMs = Math.Max(0, options.ReconnectResetAfterConnectionDurationMs);
-		}
+		maxReceiveSize = Math.Max(0, messagingOptions.MaxReceiveSize);
+		reconnectMinDelayMs = Math.Max(500, messagingOptions.ReconnectMinDelayMs);
+		reconnectMaxDelayMs = Math.Max(reconnectMinDelayMs, messagingOptions.ReconnectMaxDelayMs);
+		reconnectDelayFactor = Math.Clamp(messagingOptions.ReconnectDelayFactor, 1, 100);
+		reconnectResetAfterConnectionDurationMs =
+			Math.Max(0, messagingOptions.ReconnectResetAfterConnectionDurationMs);
 	}
 
 	#endregion Constructors
@@ -203,7 +202,7 @@ public class MessagingCore
 					logException = false;
 					throw;
 				}
-				if (messagingOptions == null || messagingOptions.SendBufferMaxSize > 0)
+				if (messagingOptions.SendBufferMaxSize > 0)
 				{
 					clientConnection = new BufferedConnection(clientConnection, messagingOptions, logger);
 				}
@@ -365,7 +364,7 @@ public class MessagingCore
 		IConnection connection,
 		Action<ClientContext>? initializeClientContext = null)
 	{
-		if (messagingOptions == null || messagingOptions.SendBufferMaxSize > 0)
+		if (messagingOptions.SendBufferMaxSize > 0)
 		{
 			connection = new BufferedConnection(connection, messagingOptions, logger);
 		}
@@ -613,14 +612,14 @@ public class MessagingCore
 			OnConnectionOpened(clientContext);
 
 			if (!isClient &&
-				messagingOptions?.MaxTotalConnections > 0 &&
+				messagingOptions.MaxTotalConnections > 0 &&
 				currentCount > messagingOptions.MaxTotalConnections)
 			{
 				logger?.LogWarning("Maximum global concurrent client connections exceeded, disconnecting client");
 				return false;
 			}
 			if (!isClient &&
-				messagingOptions?.MaxConnectionsPerClient > 0 &&
+				messagingOptions.MaxConnectionsPerClient > 0 &&
 				currentClientCount > messagingOptions.MaxConnectionsPerClient)
 			{
 				logger?.LogWarning("Maximum concurrent connections from client {Address} exceeded, disconnecting client", connectionAddress);

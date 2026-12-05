@@ -16,24 +16,21 @@ internal class BufferedConnection : IConnection
 	private readonly SemaphoreSlim bufferMutex = new(1, 1);
 	private readonly Stopwatch stopwatch = new();
 
-	private readonly int waitMs = 20;
-	private readonly int maxWaitMs = 500;
-	private readonly int maxSize = 10_000;
+	private readonly int waitMs;
+	private readonly int maxWaitMs;
+	private readonly int maxSize;
 
 	private bool isClosed;
 
-	public BufferedConnection(IConnection baseConnection, MessagingOptions? options, ILogger? logger)
+	public BufferedConnection(IConnection baseConnection, MessagingOptions options, ILogger? logger)
 	{
 		this.baseConnection = baseConnection;
 		this.logger = logger;
 		sendTimer = new Timer(OnTimer);
 
-		if (options != null)
-		{
-			waitMs = options.SendBufferWaitMs;
-			maxWaitMs = options.SendBufferMaxWaitMs;
-			maxSize = options.SendBufferMaxSize;
-		}
+		waitMs = options.SendBufferWaitMs;
+		maxWaitMs = options.SendBufferMaxWaitMs;
+		maxSize = options.SendBufferMaxSize;
 	}
 
 	public async Task SendMessage(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
