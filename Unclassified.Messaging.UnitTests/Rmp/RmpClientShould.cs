@@ -1,13 +1,14 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json.Nodes;
 using Unclassified.Messaging.Infrastructure;
 using Unclassified.Messaging.Rmp;
 
 namespace Unclassified.Messaging.UnitTests.Rmp;
 
 /// <summary>
-/// Tests how the client ends its requests and restores its observations when its connection to the
-/// router ends.
+/// Tests how the client passes received items to its handlers, and how it ends its requests and
+/// restores its observations when its connection to the router ends.
 /// </summary>
 [TestClass]
 public sealed class RmpClientShould
@@ -53,6 +54,40 @@ public sealed class RmpClientShould
 
 		await Assert.ThrowsExactlyAsync<InvalidOperationException>(
 			() => post.WaitAsync(TimeSpan.FromSeconds(5), testContext.CancellationToken));
+	}
+
+	/// <summary>
+	/// Checks that the handler of an observation receives the buffered items that it requested.
+	/// </summary>
+	[TestMethod]
+	public async Task PassRequestedHistoryToHandler()
+	{
+		await using var router = new RmpRouter();
+		var now = DateTime.UtcNow;
+		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
+		await router.Post("test.1", data: 1, time: now.AddSeconds(-2));
+		await router.Post("test.1", data: 2, time: now.AddSeconds(-1));
+		var client = router.GetClient();
+		await client.Connected.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
+		var historyItems = new TaskCompletionSource<IReadOnlyList<PostItem>>(
+			TaskCreationOptions.RunContinuationsAsynchronously);
+
+		await client.Observe(
+			"test.1",
+			startCount: 2,
+			handler: context =>
+			{
+				if (context.HistoryItems != null)
+					historyItems.TrySetResult(context.HistoryItems);
+				return Task.FromResult<JsonNode?>(null);
+			},
+			cancellationToken: testContext.CancellationToken);
+		var items = await historyItems.Task
+			.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
+
+		CollectionAssert.AreEqual(
+			new[] { 1, 2 },
+			items.Select(item => item.Data!.GetValue<int>()).ToArray());
 	}
 
 	/// <summary>

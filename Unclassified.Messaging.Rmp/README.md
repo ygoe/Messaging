@@ -81,7 +81,7 @@ A topic is a name like `sensors.temperature`; the router does not interpret its 
 
 `Observe` registers the client as an observer of a topic, and the router forwards each post item of the topic to it. A client without a handler for the topic receives its items through `RmpClient.PostHandler`.
 
-- **History:** `startTime`, `endTime`, `startCount` and `endCount` request buffered items of the topic. The router sends them in a single message before the new items. The JavaScript client passes them to the handler as an array; the .NET client does not make them available to its handlers yet.
+- **History:** `startTime`, `endTime`, `startCount` and `endCount` request buffered items of the topic. The router sends them in a single message before the new items, which calls the handler once with the items in `PostContext.HistoryItems`, an empty list if there are none. The JavaScript client passes them to the handler as an array.
 - **Priority and exclusivity:** `priority` decides which observer receives a post for a single observer: the one with the highest priority, and among those the latest one. An `exclusive` observer must be the only observer of its topic: the router rejects it if another observer exists, and rejects any further observer. It cannot use a pattern.
 - **Authorization:** With `auth`, the observer only sees posts of clients that have this authorization, as decided by the router.
 - **Reconnect:** By default, the client repeats its observe requests after a reconnect (`autoRestore`).

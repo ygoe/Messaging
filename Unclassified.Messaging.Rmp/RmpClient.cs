@@ -328,8 +328,9 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="exclusive">Specifies whether the observer shall be exclusive for the topic.</param>
 	/// <param name="auth">The required client authorization to notify this observer.</param>
 	/// <param name="autoRestore">Specifies whether the observation will be restored on reconnect.</param>
-	/// <param name="handler">A delegate that is called for all post items received for this topic.
-	///    No topic pattern allowed when using this.</param>
+	/// <param name="handler">A delegate that is called for all post items received for this topic,
+	///   and once with the requested historic items in <see cref="PostContext.HistoryItems"/>.
+	///   No topic pattern allowed when using this.</param>
 	/// <param name="cancellationToken">A cancellation token used to propagate notification that
 	///   this operation should be canceled.</param>
 	/// <returns>The response message.</returns>
@@ -367,7 +368,8 @@ public class RmpClient : IAsyncDisposable
 		long relativeStart = 0;
 		if (startTime != null)
 			relativeStart = (long)(DateTime.UtcNow - (DateTime)startTime).TotalMilliseconds;
-		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+		var response = await SendObserveRequest(message, postHandlers, topic, handler, cancellationToken)
+			.ConfigureAwait(false);
 		if (autoRestore && response.Handle != null)
 		{
 			lock (desiredObservations)
@@ -382,13 +384,6 @@ public class RmpClient : IAsyncDisposable
 					Auth = auth,
 					Handler = handler
 				};
-			}
-		}
-		if (handler != null)
-		{
-			lock (postHandlers)
-			{
-				postHandlers[topic] = handler;
 			}
 		}
 		return response;
@@ -421,7 +416,8 @@ public class RmpClient : IAsyncDisposable
 			Action = RmpMessage.Actions.Observe,
 			ExistsTopic = topic
 		};
-		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
+		var response = await SendObserveRequest(message, existHandlers, topic, handler, cancellationToken)
+			.ConfigureAwait(false);
 		if (autoRestore && response.Handle != null)
 		{
 			lock (desiredObservations)
@@ -434,14 +430,75 @@ public class RmpClient : IAsyncDisposable
 				};
 			}
 		}
+		return response;
+	}
+
+	/// <summary>
+	/// Sends an observe request to the router with the handler for its topic registered beforehand,
+	/// and waits for the response.
+	/// </summary>
+	/// <param name="message">The observe request.</param>
+	/// <param name="handlers">The handlers to register the <paramref name="handler"/> in.</param>
+	/// <param name="topic">The observed topic.</param>
+	/// <param name="handler">The handler of the topic, or null to keep the registered handlers.</param>
+	/// <param name="cancellationToken">When cancelled, the response will no longer be awaited.</param>
+	/// <returns>The response message.</returns>
+	/// <remarks>
+	/// The router can send the first items of the new observation, the requested history or the
+	/// current existence of an observer, before its response to the observe request. If the request
+	/// fails, the handler that was registered for the topic before is restored.
+	/// </remarks>
+	private async Task<RmpMessage> SendObserveRequest(
+		RmpMessage message,
+		Dictionary<string, PostHandlerDelegate> handlers,
+		string topic,
+		PostHandlerDelegate? handler,
+		CancellationToken cancellationToken)
+	{
+		PostHandlerDelegate? previousHandler = null;
 		if (handler != null)
 		{
-			lock (existHandlers)
+			lock (handlers)
 			{
-				existHandlers[topic] = handler;
+				handlers.TryGetValue(topic, out previousHandler);
+				handlers[topic] = handler;
 			}
 		}
-		return response;
+		try
+		{
+			return (RmpMessage)await client
+				.SendWithResponse(message, cancellationToken: cancellationToken)
+				.ConfigureAwait(false);
+		}
+		catch
+		{
+			if (handler != null)
+			{
+				RestoreHandler(handlers, topic, handler, previousHandler);
+			}
+			throw;
+		}
+	}
+
+	/// <summary>
+	/// Replaces the handler of a failed observe request with the handler that was registered for the
+	/// topic before, unless another request has replaced it in the meantime.
+	/// </summary>
+	private static void RestoreHandler(
+		Dictionary<string, PostHandlerDelegate> handlers,
+		string topic,
+		PostHandlerDelegate failedHandler,
+		PostHandlerDelegate? previousHandler)
+	{
+		lock (handlers)
+		{
+			if (!handlers.TryGetValue(topic, out var currentHandler) || currentHandler != failedHandler)
+				return;
+			if (previousHandler != null)
+				handlers[topic] = previousHandler;
+			else
+				handlers.Remove(topic);
+		}
 	}
 
 	/// <summary>
@@ -891,7 +948,8 @@ public class RmpClient : IAsyncDisposable
 			{
 				PostItem = item,
 				CancellationToken = cts.Token,
-				Progress = progressSender
+				Progress = progressSender,
+				HistoryItems = (item as PostItemSet)?.Items
 			};
 			if ((item is PostItemSet || item.Exists == null) &&
 				postHandlers.TryGetValue(topic, out var postHandler))
