@@ -197,7 +197,7 @@ Connection setup and teardown are highly concurrent: handshake completion can be
 ### Test doubles
 
 - Use real collaborators, not a mocking library. Where a test needs to observe or replace a collaborator, a small helper derives from the real type or implements the real interface: `MessagingCoreShould` drives `MessagingCore` through a scripted `IConnection` and handshake serializers, and `RmpRouterShould` derives routers that observe their topic buffers.
-- A router test connects its clients in-process through `RmpRouter.GetClient()`, so it needs no sockets and no ports.
+- A router test connects its clients in-process through `RmpRouter.GetClient()`, so it needs no sockets and no ports. The in-process connection cannot reconnect, so a test of a reconnect connects over TCP on the loopback interface (`RmpClientShould.RequestSameHistoryPeriodWhenRestoringObservation`). Such a test starts the router on port 0 and uses the port that `StartServer` returns, so that parallel tests never compete for a port.
 - Keep shared test setup in helpers in a `TestSupport/` directory of the test project, namespace `Unclassified.Messaging.UnitTests.TestSupport`, which the test project imports globally once it exists. Test classes import static helper classes with `using static`.
 
 ### Timing and races

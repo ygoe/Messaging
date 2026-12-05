@@ -76,7 +76,7 @@ Both sides can send requests: a server passes the client's `IConnection` to `Sen
 
 ## Transports
 
-- **TCP:** `TcpConnectionFactory` connects a client, `TcpConnectionListener` accepts connections for a server, by default on IPv4 and IPv6.
+- **TCP:** `TcpConnectionFactory` connects a client, `TcpConnectionListener` accepts connections for a server, by default on IPv4 and IPv6. Its `Port` property returns the port that the system assigned for the port 0.
 - **WebSocket:** `WebSocketConnectionFactory` connects a client, with optional cookies, e.g. from a preceding login. `WebSocketConnection` wraps a WebSocket that the application has accepted.
 - **Others:** Implement `IConnection`, and `IConnectionFactory` or `IConnectionListener` to create its instances.
 

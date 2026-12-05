@@ -104,7 +104,7 @@ Each topic has an `ITopicBuffer` that keeps its post items for observers that re
 
 ## Router
 
-`StartServer` listens for TCP connections on one or more ports. `RunClientConnection` runs a connection that the application has accepted itself, e.g. a WebSocket in ASP.NET Core:
+`StartServer` listens for TCP connections on one or more ports. With a single port of 0, the system assigns a free port, which `StartServer` returns. `RunClientConnection` runs a connection that the application has accepted itself, e.g. a WebSocket in ASP.NET Core:
 
 ```csharp
 app.UseWebSockets();

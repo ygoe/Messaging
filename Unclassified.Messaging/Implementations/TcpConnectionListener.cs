@@ -30,7 +30,13 @@ public class TcpConnectionListener : IConnectionListener
 	}
 
 	/// <inheritdoc/>
-	public string LocalAddress => TcpConnection.FormatSocketAddress(ipAddress, port);
+	public string LocalAddress => TcpConnection.FormatSocketAddress(ipAddress, Port);
+
+	/// <summary>
+	/// Gets the TCP port to listen on. While the listener is started, this is the port that it is
+	/// bound to, which the system assigns if the port 0 was specified.
+	/// </summary>
+	public int Port => (tcpListener?.LocalEndpoint as IPEndPoint)?.Port ?? port;
 
 	/// <inheritdoc/>
 	public void Start()

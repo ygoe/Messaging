@@ -139,11 +139,15 @@ public class RmpRouter : IAsyncDisposable
 	/// Starts the server listening for incoming TCP connections.
 	/// </summary>
 	/// <param name="ipAddress">The local IP address to listen on.</param>
-	/// <param name="port">The local TCP port to listen on.</param>
-	public void StartServer(string ipAddress, int port)
+	/// <param name="port">The local TCP port to listen on, or 0 to let the system assign a free
+	///   port.</param>
+	/// <returns>The TCP port that the server listens on.</returns>
+	public int StartServer(string ipAddress, int port)
 	{
 		var listener = new TcpConnectionListener(ipAddress, port);
 		serverTask = server.RunServer([listener]);
+		ThrowIfServerFailed();
+		return listener.Port;
 	}
 
 	/// <summary>
@@ -155,6 +159,20 @@ public class RmpRouter : IAsyncDisposable
 	{
 		var listeners = ports.Select(port => new TcpConnectionListener(ipAddress, port));
 		serverTask = server.RunServer(listeners);
+		ThrowIfServerFailed();
+	}
+
+	/// <summary>
+	/// Throws the exception of a server that could not start listening.
+	/// </summary>
+	/// <remarks>
+	/// <see cref="MessagingCore.RunServer"/> starts its listeners before it waits for the first
+	/// time, so if a listener cannot start, its task has already failed when it returns.
+	/// </remarks>
+	private void ThrowIfServerFailed()
+	{
+		if (serverTask?.IsFaulted == true)
+			serverTask.GetAwaiter().GetResult();
 	}
 
 	/// <summary>

@@ -48,7 +48,13 @@ public class RmpClient : IAsyncDisposable
 	{
 		public required string Topic;
 		public bool Existence;
+
+		/// <summary>
+		/// The time in milliseconds that the requested history starts before the observe request,
+		/// or 0 for no start time.
+		/// </summary>
 		public long RelativeStart;
+
 		public int StartCount;
 		public int Priority;
 		public bool Exclusive;
@@ -56,7 +62,7 @@ public class RmpClient : IAsyncDisposable
 		public PostHandlerDelegate? Handler;
 
 		public DateTime? StartTime =>
-			RelativeStart != 0 ? DateTime.UtcNow.AddMilliseconds(RelativeStart) : null;
+			RelativeStart != 0 ? DateTime.UtcNow.AddMilliseconds(-RelativeStart) : null;
 	}
 
 	#endregion Private data
