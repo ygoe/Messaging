@@ -1,5 +1,8 @@
 @echo off
 
-bin\Release\net9.0\win-x64\publish\DemoWebAppAsp.exe
+pushd "%~dp0"
 
+..\artifacts\publish\DemoWebAppAsp\release\DemoWebAppAsp.exe
+
+popd
 pause

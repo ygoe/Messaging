@@ -1,10 +1,14 @@
 @echo off
 
-dotnet publish
+pushd "%~dp0"
+
+dotnet publish || goto error
 
 echo.
 echo.
 
-bin\Release\net9.0\win-x64\publish\DemoApp.exe
+..\artifacts\publish\DemoApp\release\DemoApp.exe
 
+:error
+popd
 pause

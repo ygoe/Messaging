@@ -1,12 +1,16 @@
 @echo off
 
-dotnet publish
+pushd "%~dp0"
 
-dotnet publish -r linux-arm -p:PublishAot=false -p:PublishSingleFile=true -p:PublishTrimmed=true
+dotnet publish || goto error
+
+dotnet publish -r linux-arm -p:PublishAot=false -p:PublishSingleFile=true -p:PublishTrimmed=true || goto error
 
 echo.
 echo.
 
-bin\Release\net9.0\win-x64\publish\DemoWebAppAsp.exe
+..\artifacts\publish\DemoWebAppAsp\release\DemoWebAppAsp.exe
 
+:error
+popd
 pause
