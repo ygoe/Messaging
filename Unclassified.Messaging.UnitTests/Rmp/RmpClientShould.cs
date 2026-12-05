@@ -1,60 +1,24 @@
 using System.Collections.Concurrent;
-using System.Net;
 using System.Text.Json.Nodes;
-using Unclassified.Messaging.Infrastructure;
+using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Rmp;
+using static Unclassified.Messaging.UnitTests.TestSupport.LoopbackTcp;
+using static Unclassified.Messaging.UnitTests.TestSupport.TestTiming;
 
 namespace Unclassified.Messaging.UnitTests.Rmp;
 
 /// <summary>
-/// Tests how the client passes received items to its handlers, and how it ends its requests and
+/// Tests how the client passes received items to its handlers and answers for them, and how it
 /// restores its observations when its connection to the router ends.
 /// </summary>
+/// <remarks>
+/// The in-process client of a router cannot reconnect, so the tests of a restore connect over TCP
+/// on the loopback interface, and their router drops the connection.
+/// </remarks>
 [TestClass]
-public sealed class RmpClientShould
+public sealed partial class RmpClientShould
 {
-	private readonly TestContext testContext;
-
-	public RmpClientShould(TestContext testContext)
-	{
-		this.testContext = testContext;
-	}
-
-	/// <remarks>
-	/// The router only answers a confirmed post when every observer has answered or the timeout has
-	/// elapsed. Once the client is gone, that answer can no longer arrive, so the wait must end with
-	/// the connection.
-	/// </remarks>
-	[TestMethod]
-	public async Task FailPendingConfirmedPostWhenDisposed()
-	{
-		await using var router = new RmpRouter();
-		var client = router.GetClient();
-		var handlerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		await client.Observe(
-			"test.1",
-			handler: async _ =>
-			{
-				handlerEntered.TrySetResult();
-				await Task.Delay(Timeout.Infinite, testContext.CancellationToken);
-				return null;
-			},
-			cancellationToken: testContext.CancellationToken);
-		var post = client.Post(
-			"test.1",
-			data: 1,
-			self: true,
-			single: true,
-			confirm: true,
-			timeout: TimeSpan.FromSeconds(30),
-			cancellationToken: testContext.CancellationToken);
-		await handlerEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
-
-		await client.DisposeAsync();
-
-		await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-			() => post.WaitAsync(TimeSpan.FromSeconds(5), testContext.CancellationToken));
-	}
+	public TestContext TestContext { get; set; }
 
 	/// <summary>
 	/// Checks that the handler of an observation receives the buffered items that it requested.
@@ -68,7 +32,7 @@ public sealed class RmpClientShould
 		await router.Post("test.1", data: 1, time: now.AddSeconds(-2));
 		await router.Post("test.1", data: 2, time: now.AddSeconds(-1));
 		var client = router.GetClient();
-		await client.Connected.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
+		await client.Connected.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		var historyItems = new TaskCompletionSource<IReadOnlyList<PostItem>>(
 			TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -81,82 +45,228 @@ public sealed class RmpClientShould
 					historyItems.TrySetResult(context.HistoryItems);
 				return Task.FromResult<JsonNode?>(null);
 			},
-			cancellationToken: testContext.CancellationToken);
-		var items = await historyItems.Task
-			.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
+			cancellationToken: TestContext.CancellationToken);
+		var items = await historyItems.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
-		CollectionAssert.AreEqual(
-			new[] { 1, 2 },
-			items.Select(item => item.Data!.GetValue<int>()).ToArray());
+		Assert.AreSequenceEqual([1, 2], items.Select(item => item.Data!.GetValue<int>()));
 	}
 
 	/// <summary>
-	/// Checks that an observation restored after a reconnect requests the history from the same
-	/// time before now as the original observation.
+	/// Checks that a post to a topic that the client observes without a handler of its own, through
+	/// a pattern, is passed to <see cref="RmpClient.PostHandler"/>.
 	/// </summary>
-	/// <remarks>
-	/// The in-process client cannot reconnect, so this test connects over TCP on the loopback
-	/// interface, and the router drops the connection.
-	/// </remarks>
 	[TestMethod]
-	public async Task RequestSameHistoryPeriodWhenRestoringObservation()
+	public async Task PassPostWithoutTopicHandlerToPostHandler()
 	{
-		await using var router = new ObserveRecordingRouter();
-		int port = router.StartServer(IPAddress.Loopback.ToString(), 0);
-		await using var client = new RmpClient();
-		client.ConnectTcp(IPAddress.Loopback.ToString(), port);
-		await client.Connected
-			.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
-		var startTime = DateTime.UtcNow.AddHours(-1);
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var receivedTopics = new ConcurrentQueue<string?>();
+		client.PostHandler = context =>
+		{
+			receivedTopics.Enqueue(context.PostItem.Topic);
+			return Task.FromResult<JsonNode?>(null);
+		};
+		await client.Observe("test.*", cancellationToken: TestContext.CancellationToken);
+
+		await PostConfirmed(client, "test.1");
+
+		Assert.AreSequenceEqual(["test.1"], receivedTopics);
+	}
+
+	/// <summary>
+	/// Checks that the existence of an observer is passed to the handler of the existence
+	/// observation.
+	/// </summary>
+	[TestMethod]
+	public async Task PassExistenceItemToExistHandler()
+	{
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var existItem = new TaskCompletionSource<PostItem>(
+			TaskCreationOptions.RunContinuationsAsynchronously);
+
+		await client.ObserveExists(
+			"test.1",
+			handler: context =>
+			{
+				existItem.TrySetResult(context.PostItem);
+				return Task.FromResult<JsonNode?>(null);
+			},
+			cancellationToken: TestContext.CancellationToken);
+		var item = await existItem.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.IsFalse(item.Exists);
+	}
+
+	/// <summary>
+	/// Checks that an exception from a handler reaches the poster as an error result with the code
+	/// and message of the exception.
+	/// </summary>
+	[TestMethod]
+	[DataRow(true, "notFound", "Nothing here.")]
+	[DataRow(false, "internalError", "Broken.")]
+	public async Task ReturnHandlerExceptionAsErrorResult(
+		bool isRemoteException,
+		string expectedError,
+		string expectedMessage)
+	{
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
 		await client.Observe(
 			"test.1",
-			startTime: startTime,
-			cancellationToken: testContext.CancellationToken);
+			handler: _ => throw (isRemoteException ?
+				new RemoteException(RemoteError.NotFound, "Nothing here.") :
+				(Exception)new InvalidOperationException("Broken.")),
+			cancellationToken: TestContext.CancellationToken);
 
-		router.CloseClientConnections();
-		var restoredStartTime = await router.SecondObserveStartTime
-			.WaitAsync(TimeSpan.FromSeconds(10), testContext.CancellationToken);
+		var response = await PostConfirmed(client, "test.1");
 
-		Assert.IsNotNull(restoredStartTime);
-		Assert.AreEqual(0, (restoredStartTime.Value - startTime).TotalSeconds, 10);
+		var result = response.Data!.AsArray().Single()!;
+		Assert.AreEqual(expectedError, (string?)result["error"]);
+		Assert.AreEqual(expectedMessage, (string?)result["errorMessage"]);
 	}
 
 	/// <summary>
-	/// A router that records the start time of the observe requests it receives and can drop the
-	/// connections of its clients.
+	/// Checks that an abort of a confirmed post cancels the token of the handler, which then
+	/// answers that it was aborted.
 	/// </summary>
-	private sealed class ObserveRecordingRouter : RmpRouter
+	[TestMethod]
+	public async Task CancelHandlerWhenPostIsAborted()
 	{
-		private readonly ConcurrentQueue<ClientContext> clientContexts = new();
-
-		private readonly TaskCompletionSource<DateTime?> secondObserveStartTime =
-			new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-		private int observeCount;
-
-		/// <summary>
-		/// Completes with the requested start time of the second observe request.
-		/// </summary>
-		public Task<DateTime?> SecondObserveStartTime => secondObserveStartTime.Task;
-
-		public void CloseClientConnections()
-		{
-			while (clientContexts.TryDequeue(out var clientContext))
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var handlerEntered = new TaskCompletionSource(
+			TaskCreationOptions.RunContinuationsAsynchronously);
+		await client.Observe(
+			"test.1",
+			handler: async context =>
 			{
-				clientContext.Connection.Close();
-			}
-		}
+				handlerEntered.TrySetResult();
+				await Task.Delay(WaitLimit, context.CancellationToken);
+				return "not aborted";
+			},
+			cancellationToken: TestContext.CancellationToken);
+		using var abortCts = new CancellationTokenSource();
+		var post = client.Post(
+			"test.1",
+			self: true,
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(30),
+			abortCancellationToken: abortCts.Token,
+			cancellationToken: TestContext.CancellationToken);
+		await handlerEntered.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
-		protected override Task<RmpMessage?> OnObserve(
-			RmpMessage request,
-			ClientContext clientContext)
-		{
-			clientContexts.Enqueue(clientContext);
-			if (Interlocked.Increment(ref observeCount) == 2)
-			{
-				secondObserveStartTime.TrySetResult(RmpMessage.DeserializeDateTime(request.Start));
-			}
-			return base.OnObserve(request, clientContext);
-		}
+		abortCts.Cancel();
+		var response = await post.WaitAsync(WaitLimit * 2, TestContext.CancellationToken);
+
+		Assert.AreEqual("aborted", (string?)response.Data!.AsArray().Single()!["error"]);
 	}
+
+	/// <summary>
+	/// Checks that the progress that a handler reports reaches the progress handler of the poster.
+	/// </summary>
+	[TestMethod]
+	public async Task ForwardHandlerProgressToPoster()
+	{
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var progress = new FirstReportProgress<RmpMessage>();
+		await client.Observe(
+			"test.1",
+			handler: async context =>
+			{
+				context.Progress.Report(50);
+				// The poster takes progress only until the response, so it must not overtake it
+				await progress.Reported.WaitAsync(WaitLimit);
+				return null;
+			},
+			cancellationToken: TestContext.CancellationToken);
+
+		await client.Post(
+			"test.1",
+			self: true,
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(30),
+			progress: progress,
+			cancellationToken: TestContext.CancellationToken);
+
+		var message = await progress.Reported.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		Assert.AreEqual(50, message.Data!.GetValue<int>());
+	}
+
+	/// <summary>
+	/// Checks that the handler that was registered for a topic before an observe request that the
+	/// router rejects receives the posts to that topic again.
+	/// </summary>
+	[TestMethod]
+	public async Task KeepPreviousHandlerWhenObserveFails()
+	{
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var receivedBy = new ConcurrentQueue<string>();
+		await client.Observe(
+			"test.1",
+			handler: CreateRecordingHandler(receivedBy, "previous"),
+			cancellationToken: TestContext.CancellationToken);
+		// The router rejects an exclusive observer while another observer of the topic exists
+		await Assert.ThrowsExactlyAsync<RemoteException>(
+			() => client.Observe(
+				"test.1",
+				exclusive: true,
+				handler: CreateRecordingHandler(receivedBy, "failed"),
+				cancellationToken: TestContext.CancellationToken));
+
+		await PostConfirmed(client, "test.1");
+
+		Assert.AreSequenceEqual(["previous"], receivedBy);
+	}
+
+	/// <summary>
+	/// Checks that a topic is no longer passed to its handler after it was unobserved, but to
+	/// <see cref="RmpClient.PostHandler"/> when the topic is observed again without a handler.
+	/// </summary>
+	[TestMethod]
+	public async Task RemoveHandlerWhenUnobserving()
+	{
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var receivedBy = new ConcurrentQueue<string>();
+		client.PostHandler = CreateRecordingHandler(receivedBy, "general");
+		await client.Observe(
+			"test.1",
+			handler: CreateRecordingHandler(receivedBy, "topic"),
+			cancellationToken: TestContext.CancellationToken);
+
+		await client.Unobserve("test.1", TestContext.CancellationToken);
+		await client.Observe("test.1", cancellationToken: TestContext.CancellationToken);
+		await PostConfirmed(client, "test.1");
+
+		Assert.AreSequenceEqual(["general"], receivedBy);
+	}
+
+	/// <summary>
+	/// Sends a post to the client itself that requests a confirmation, so that the handlers have
+	/// run when it returns.
+	/// </summary>
+	private Task<RmpMessage> PostConfirmed(RmpClient client, string topic) =>
+		client.Post(
+			topic,
+			data: 1,
+			self: true,
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(5),
+			cancellationToken: TestContext.CancellationToken);
+
+	/// <summary>
+	/// Creates a handler that records its name for each post item it receives.
+	/// </summary>
+	private static RmpClient.PostHandlerDelegate CreateRecordingHandler(
+		ConcurrentQueue<string> receivedBy,
+		string name) =>
+		context =>
+		{
+			if (context.HistoryItems == null)
+				receivedBy.Enqueue(name);
+			return Task.FromResult<JsonNode?>(null);
+		};
 }
