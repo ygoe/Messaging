@@ -60,9 +60,11 @@ public sealed class RmpRouterShould
 		Assert.AreEqual(topicCount, router.DisposedCount);
 	}
 
-	// Many handshakes at once load the thread pool, so that a handshake message can arrive before the
-	// other thread of that side waits for it. The test takes the thread pool for itself, and its
-	// timeout lies below the handshake timeout of 15 s.
+	/// <remarks>
+	/// Many handshakes at once load the thread pool, so that a handshake message can arrive before
+	/// the other thread of that side waits for it. The test takes the thread pool for itself, and its
+	/// timeout lies below the handshake timeout of 15 s.
+	/// </remarks>
 	[TestMethod, DoNotParallelize]
 	public async Task ConnectInternalClientWhenThreadPoolIsBusy()
 	{
@@ -77,8 +79,10 @@ public sealed class RmpRouterShould
 		Assert.IsTrue(connectLoops.All(loop => loop.IsCompletedSuccessfully));
 	}
 
-	// The observer loop of a client goes round once more after the client has disconnected while a
-	// post to it waited for its confirmation. By then the client's notification CTS is disposed.
+	/// <remarks>
+	/// The observer loop of a client goes round once more after the client has disconnected while a
+	/// post to it waited for its confirmation. By then the client's notification CTS is disposed.
+	/// </remarks>
 	[TestMethod]
 	public async Task EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost()
 	{

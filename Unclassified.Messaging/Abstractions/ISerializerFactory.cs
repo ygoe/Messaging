@@ -1,4 +1,4 @@
-﻿using Unclassified.Messaging.Infrastructure;
+using Unclassified.Messaging.Infrastructure;
 
 namespace Unclassified.Messaging.Abstractions;
 
@@ -11,11 +11,11 @@ public interface ISerializerFactory
 	/// Creates a handshake serializer.
 	/// </summary>
 	/// <param name="clientContext">The connection to use the handshake serializer for.</param>
-	IHandshakeSerializer? CreateHandshakeSerializer(ClientContext clientContext);
+	public IHandshakeSerializer? CreateHandshakeSerializer(ClientContext clientContext);
 
 	/// <summary>
 	/// Creates a message serializer.
 	/// </summary>
 	/// <param name="type">The serialization type to use.</param>
-	IMessageSerializer CreateMessageSerializer(string? type);
+	public IMessageSerializer CreateMessageSerializer(string? type);
 }

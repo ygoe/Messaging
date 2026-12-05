@@ -1,4 +1,4 @@
-﻿using Unclassified.Messaging.Abstractions;
+using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Rmp.Util;
 
 namespace Unclassified.Messaging.Rmp.Internal;

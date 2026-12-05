@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Infrastructure;
@@ -175,7 +175,10 @@ public class RmpHandshakeSerializer : IHandshakeSerializer
 	{
 		if (logger.IsEnabled(LogLevel.Trace))
 		{
-			logger.LogTrace($"{(sending ? "Sending" : "Received")} handshake: {Encoding.UTF8.GetString(bytes).TrimEnd()}");
+			logger.LogTrace(
+				"{Direction} handshake: {Handshake}",
+				sending ? "Sending" : "Received",
+				Encoding.UTF8.GetString(bytes).TrimEnd());
 		}
 	}
 }

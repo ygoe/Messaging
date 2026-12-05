@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Unclassified.Messaging.Infrastructure;
 
 namespace Unclassified.Messaging.Rmp;
@@ -82,7 +82,12 @@ public class MemoryTopicBuffer : ITopicBuffer
 	}
 
 	/// <inheritdoc/>
-	public IEnumerable<PostItem> GetItems(DateTime? startTime, DateTime? endTime, int startCount, int endCount, ClientContext? clientContext)
+	public IEnumerable<PostItem> GetItems(
+		DateTime? startTime,
+		DateTime? endTime,
+		int startCount,
+		int endCount,
+		ClientContext? clientContext)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(startCount);
 		ArgumentOutOfRangeException.ThrowIfNegative(endCount);

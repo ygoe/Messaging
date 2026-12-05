@@ -1,4 +1,4 @@
-﻿using System.Security.Principal;
+using System.Security.Principal;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Implementations;
 using Unclassified.Messaging.Infrastructure;
@@ -45,7 +45,8 @@ internal class RmpSerializerFactory : ISerializerFactory
 	{
 		return type switch
 		{
-			"json" => new JsonMessageSerializer<RmpMessage>(SourceGenerationContext.Default.RmpMessage, JsonMessageFraming.Plain),
+			"json" => new JsonMessageSerializer<RmpMessage>(
+				SourceGenerationContext.Default.RmpMessage, JsonMessageFraming.Plain),
 			_ => throw new NotImplementedException($"Unknown serializer type: {type}"),
 		};
 	}

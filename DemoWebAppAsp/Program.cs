@@ -71,13 +71,15 @@ public class Program
 			else
 			{
 				context.Response.StatusCode = 400;
-				await context.Response.WriteAsync("This URL requires a WebSocket client with the \"rmp\" protocol.");
+				await context.Response
+					.WriteAsync("This URL requires a WebSocket client with the \"rmp\" protocol.");
 			}
 		});
 		app.Map("/", async context =>
 		{
 			context.Response.ContentType = "text/html; charset=UTF-8";
-			var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("DemoWebAppAsp.wwwroot.index.html");
+			var stream = Assembly.GetExecutingAssembly()
+				.GetManifestResourceStream("DemoWebAppAsp.wwwroot.index.html");
 			if (stream != null)
 				await stream.CopyToAsync(context.Response.Body);
 			else
@@ -86,7 +88,8 @@ public class Program
 		app.Map("/rmp-client.js", async context =>
 		{
 			context.Response.ContentType = "text/javascript; charset=UTF-8";
-			var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("DemoWebAppAsp.wwwroot.rmp-client.js");
+			var stream = Assembly.GetExecutingAssembly()
+				.GetManifestResourceStream("DemoWebAppAsp.wwwroot.rmp-client.js");
 			if (stream != null)
 				await stream.CopyToAsync(context.Response.Body);
 			else
@@ -158,10 +161,22 @@ public class Program
 			DateTime? startTime = null;
 			DateTime? endTime = null;
 			var styles = DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal;
-			if (DateTime.TryParse(context.Request.Query["startTime"].FirstOrDefault(), CultureInfo.InvariantCulture, styles, out var startTime2))
+			if (DateTime.TryParse(
+				context.Request.Query["startTime"].FirstOrDefault(),
+				CultureInfo.InvariantCulture,
+				styles,
+				out var startTime2))
+			{
 				startTime = startTime2;
-			if (DateTime.TryParse(context.Request.Query["endTime"].FirstOrDefault(), CultureInfo.InvariantCulture, styles, out var endTime2))
+			}
+			if (DateTime.TryParse(
+				context.Request.Query["endTime"].FirstOrDefault(),
+				CultureInfo.InvariantCulture,
+				styles,
+				out var endTime2))
+			{
 				endTime = endTime2;
+			}
 			_ = int.TryParse(context.Request.Query["startCount"].FirstOrDefault(), out int startCount);
 			_ = int.TryParse(context.Request.Query["endCount"].FirstOrDefault(), out int endCount);
 

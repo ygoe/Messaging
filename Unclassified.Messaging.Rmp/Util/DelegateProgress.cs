@@ -1,4 +1,4 @@
-﻿namespace Unclassified.Messaging.Rmp.Util;
+namespace Unclassified.Messaging.Rmp.Util;
 
 /// <summary>
 /// Provides an <see cref="IProgress{T}"/> that invokes the delegate for each reported progress

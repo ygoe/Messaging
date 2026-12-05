@@ -1,7 +1,8 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Infrastructure;
+using Unclassified.Messaging.Util;
 
 namespace Unclassified.Messaging.Implementations;
 
@@ -88,7 +89,12 @@ internal class BufferedConnection : IConnection
 		sendTimer.Change(delayTime, Timeout.Infinite);
 	}
 
-	private async void OnTimer(object? unusedState)
+	private void OnTimer(object? unusedState)
+	{
+		SendBufferedData().Forget(logger);
+	}
+
+	private async Task SendBufferedData()
 	{
 		await bufferMutex.WaitAsync().ConfigureAwait(false);
 		try
@@ -97,7 +103,7 @@ internal class BufferedConnection : IConnection
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Failed to send data over connection. {Message}", ex.Message);
+			logger?.LogError(ex, "Failed to send data over connection: {Message}", ex.Message);
 		}
 		finally
 		{
@@ -129,9 +135,11 @@ internal class BufferedConnection : IConnection
 
 	public bool BypassLimits => baseConnection.BypassLimits;
 
-	public Task<int> Read(Memory<byte> buffer, CancellationToken cancellationToken) => baseConnection.Read(buffer, cancellationToken);
+	public Task<int> Read(Memory<byte> buffer, CancellationToken cancellationToken) =>
+		baseConnection.Read(buffer, cancellationToken);
 
-	public Task SendHandshake(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) => baseConnection.SendHandshake(bytes, cancellationToken);
+	public Task SendHandshake(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) =>
+		baseConnection.SendHandshake(bytes, cancellationToken);
 
 	#endregion Passed-through members
 }

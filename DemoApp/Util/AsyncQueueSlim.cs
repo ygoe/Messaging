@@ -1,4 +1,4 @@
-﻿namespace DemoApp.Util;
+namespace DemoApp.Util;
 
 /// <summary>
 /// Represents a first-in, first-out collection of objects with asynchronous and batch access.
@@ -86,8 +86,10 @@ public class AsyncQueueSlim<T>
 	/// asynchronously dequeued items. Process exit will be delayed until all items have been
 	/// dequeued and processed.
 	/// </summary>
-	/// <param name="action">The action to call for each batch of items.</param>
-	public async void RunDequeueForever(Action<T[]> action)
+	/// <param name="action">The action to call for each batch of items. An exception that it throws
+	///   is written to the standard error stream, and the next batch is dequeued.</param>
+	/// <returns>A task that completes when the process exits; it never fails.</returns>
+	public async Task RunDequeueForever(Action<T[]> action)
 	{
 		var resetEvent = new ManualResetEvent(false);
 		var exitCts = new CancellationTokenSource();
@@ -104,8 +106,13 @@ public class AsyncQueueSlim<T>
 				var items = await DequeueAvailableAsync(exitCts.Token).ConfigureAwait(false);
 				action(items);
 			}
-			catch (OperationCanceledException)
+			catch (OperationCanceledException) when (exitCts.IsCancellationRequested)
 			{
+				// The process exits, the loop ends
+			}
+			catch (Exception ex)
+			{
+				Console.Error.WriteLine(ex);
 			}
 		}
 		resetEvent.Set();
@@ -115,8 +122,10 @@ public class AsyncQueueSlim<T>
 	/// Runs a dequeue task that invokes the <paramref name="action"/> for each asynchronously
 	/// dequeued item. Process exit will be delayed until all items have been dequeued and processed.
 	/// </summary>
-	/// <param name="action">The action to call for each item.</param>
-	public async void RunDequeueForever(Action<T> action)
+	/// <param name="action">The action to call for each item. An exception that it throws is
+	///   written to the standard error stream, and the next item is dequeued.</param>
+	/// <returns>A task that completes when the process exits; it never fails.</returns>
+	public async Task RunDequeueForever(Action<T> action)
 	{
 		var resetEvent = new ManualResetEvent(false);
 		var exitCts = new CancellationTokenSource();
@@ -133,8 +142,13 @@ public class AsyncQueueSlim<T>
 				var item = await DequeueOneAsync(exitCts.Token).ConfigureAwait(false);
 				action(item);
 			}
-			catch (OperationCanceledException)
+			catch (OperationCanceledException) when (exitCts.IsCancellationRequested)
 			{
+				// The process exits, the loop ends
+			}
+			catch (Exception ex)
+			{
+				Console.Error.WriteLine(ex);
 			}
 		}
 		resetEvent.Set();

@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -105,26 +105,30 @@ public class JsonMessageSerializer<TMessage> : IMessageSerializer
 		var stack = new Stack<char>();
 		const bool log = false;
 		ILogger? myLogger = log ? logger : null;
-		myLogger?.LogTrace("- Finding length of: " + Encoding.UTF8.GetString(bytes.ToArray()) + " length: " + bytes.Count);
+		string GetStackText() => new(stack.Reverse().ToArray());
+		myLogger?.LogTrace(
+			"- Finding length of: {Data} length: {Length}",
+			Encoding.UTF8.GetString(bytes.ToArray()),
+			bytes.Count);
 		for (int i = 0; i < bytes.Count; i++)
 		{
 			stack.TryPeek(out char top);
 			char c = (char)bytes[i];
-			myLogger?.LogTrace($"{i} {c}");
+			myLogger?.LogTrace("{Index} {Char}", i, c);
 			switch (c)
 			{
 				case '{':
 					if (top != '"' && top != '\'' && top != '\\')
 					{
 						stack.Push('{');   // begin object
-						myLogger?.LogTrace($"- Begin object: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- Begin object: {Stack}", GetStackText());
 					}
 					break;
 				case '}':
 					if (top == '{')
 					{
 						stack.Pop();   // end object
-						myLogger?.LogTrace($"- End object: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End object: {Stack}", GetStackText());
 						if (stack.Count == 0)
 							return i + 1;   // complete object
 					}
@@ -133,14 +137,14 @@ public class JsonMessageSerializer<TMessage> : IMessageSerializer
 					if (top != '"' && top != '\'' && top != '\\')
 					{
 						stack.Push('[');   // begin array
-						myLogger?.LogTrace($"- Begin array: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- Begin array: {Stack}", GetStackText());
 					}
 					break;
 				case ']':
 					if (top == '[')
 					{
 						stack.Pop();   // end array
-						myLogger?.LogTrace($"- End array: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End array: {Stack}", GetStackText());
 						if (stack.Count == 0)
 							return i + 1;   // complete array
 					}
@@ -149,63 +153,63 @@ public class JsonMessageSerializer<TMessage> : IMessageSerializer
 					if (top == '"')
 					{
 						stack.Pop();   // end string
-						myLogger?.LogTrace($"- End string: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End string: {Stack}", GetStackText());
 						if (stack.Count == 0)
 							return i + 1;   // complete string
 					}
 					else if (top == '\\')
 					{
 						stack.Pop();   // end escape sequence
-						myLogger?.LogTrace($"- End escape sequence: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End escape sequence: {Stack}", GetStackText());
 					}
 					else if (top != '\'')
 					{
 						stack.Push('"');   // begin string
-						myLogger?.LogTrace($"- Begin string: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- Begin string: {Stack}", GetStackText());
 					}
 					break;
 				case '\'':
 					if (top == '\'')
 					{
 						stack.Pop();   // end string
-						myLogger?.LogTrace($"- End string: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End string: {Stack}", GetStackText());
 						if (stack.Count == 0)
 							return i + 1;   // complete string
 					}
 					else if (top == '\\')
 					{
 						stack.Pop();   // end escape sequence
-						myLogger?.LogTrace($"- End escape sequence: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End escape sequence: {Stack}", GetStackText());
 					}
 					else if (top != '"')
 					{
 						stack.Push('\'');   // begin string
-						myLogger?.LogTrace($"- Begin string: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- Begin string: {Stack}", GetStackText());
 					}
 					break;
 				case '\\':
 					if (top == '"' || top == '\'')
 					{
 						stack.Push('\\');   // begin escape sequence
-						myLogger?.LogTrace($"- Begin escape sequence: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- Begin escape sequence: {Stack}", GetStackText());
 					}
 					else if (top == '\\')
 					{
 						stack.Pop();   // end escape sequence
-						myLogger?.LogTrace($"- End escape sequence: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End escape sequence: {Stack}", GetStackText());
 					}
 					break;
 				default:
 					if (top == '\\')
 					{
 						stack.Pop();   // end escape sequence
-						myLogger?.LogTrace($"- End escape sequence: {new string(stack.Reverse().ToArray())}");
+						myLogger?.LogTrace("- End escape sequence: {Stack}", GetStackText());
 					}
 					break;
 			}
 		}
 		// No complete object or array found
-		myLogger?.LogTrace($"- Remaining: {new string(stack.Reverse().ToArray())}");
+		myLogger?.LogTrace("- Remaining: {Stack}", GetStackText());
 		return -1;
 	}
 
@@ -219,7 +223,15 @@ public class JsonMessageSerializer<TMessage> : IMessageSerializer
 				JsonMessageFraming.LengthPrefix => Encoding.UTF8.GetString(bytes[4..]),
 				_ => Encoding.UTF8.GetString(bytes),
 			};
-			logger.LogTrace($"{(sending ? "Sending" : "Received")} {(message.IsError ? "error" : message.IsResponse ? "response" : "request")}: {messageStr}");
+			string kind =
+				message.IsError ? "error" :
+				message.IsResponse ? "response" :
+				"request";
+			logger.LogTrace(
+				"{Direction} {Kind}: {Message}",
+				sending ? "Sending" : "Received",
+				kind,
+				messageStr);
 		}
 	}
 }

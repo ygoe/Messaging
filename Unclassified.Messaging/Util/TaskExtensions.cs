@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 
 namespace Unclassified.Messaging.Util;
 
@@ -49,7 +49,8 @@ internal static class TaskExtensions
 	/// </summary>
 	/// <typeparam name="T">The result type of the task.</typeparam>
 	/// <param name="task">The task to await.</param>
-	/// <param name="fallbackValue">The value to return if the <paramref name="task"/> throws an <see cref="OperationCanceledException"/>.</param>
+	/// <param name="fallbackValue">The value to return if the <paramref name="task"/> throws an
+	///   <see cref="OperationCanceledException"/>.</param>
 	/// <returns>A task that resolves when the specified <paramref name="task"/> resolves.</returns>
 	public static async Task<T?> IgnoreCanceled<T>(this Task<T> task, T? fallbackValue = default)
 	{

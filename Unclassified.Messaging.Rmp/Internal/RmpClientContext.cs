@@ -158,7 +158,9 @@ internal class RmpClientContext : ClientContext
 		{
 			return topicObservations.Any(o =>
 				(o.Regex?.IsMatch(topic) ?? o.Topic == topic) &&
-				(string.IsNullOrWhiteSpace(o.RequireAuth) || checkClientAuth == null || checkClientAuth(o.RequireAuth)));
+				(string.IsNullOrWhiteSpace(o.RequireAuth) ||
+					checkClientAuth == null ||
+					checkClientAuth(o.RequireAuth)));
 		}
 	}
 
@@ -220,7 +222,13 @@ internal class RmpClientContext : ClientContext
 		watchdogSendTimer.Change(seconds > 0 ? (int)(seconds * 1000 / div) : Timeout.Infinite, Timeout.Infinite);
 	}
 
-	private async void OnWatchdogSendTimer(object? state)
+	private void OnWatchdogSendTimer(object? state)
+	{
+		// The method catches all exceptions itself
+		SendWatchdogMessage().Forget(null);
+	}
+
+	private async Task SendWatchdogMessage()
 	{
 		try
 		{
@@ -248,7 +256,13 @@ internal class RmpClientContext : ClientContext
 		watchdogReceiveTimer.Change(seconds > 0 ? seconds * 1000 : Timeout.Infinite, Timeout.Infinite);
 	}
 
-	private async void OnWatchdogReceiveTimer(object? state)
+	private void OnWatchdogReceiveTimer(object? state)
+	{
+		// The method catches all exceptions itself
+		CloseAfterWatchdogTimeout().Forget(null);
+	}
+
+	private async Task CloseAfterWatchdogTimeout()
 	{
 		try
 		{

@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using DemoApp.Util;
 using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Rmp;
@@ -41,7 +41,7 @@ public class Program
 
 		var logger = new CompactConsoleLogger(null, minLevel: LogLevel.Information);
 
-		logger.LogInformation("Connecting clients...");
+		logger.LogInformation("Connecting clients");
 		var clients = new List<RmpClient>();
 		int connectedCount = 0;
 		int postedCount = 0;
@@ -85,12 +85,12 @@ public class Program
 					}
 				}
 				int currentConnectedCount = Interlocked.Increment(ref connectedCount);
-				logger.LogWarning($"{currentConnectedCount} clients connected");
+				logger.LogWarning("{Count} clients connected", currentConnectedCount);
 
 				await client.Observe("a", handler: postContext =>
 				{
 					int currentPostedCount = Interlocked.Increment(ref postedCount);
-					logger.LogWarning($"{currentPostedCount} clients posted");
+					logger.LogWarning("{Count} clients posted", currentPostedCount);
 					return Task.FromResult<JsonNode?>(null);
 				});
 				//await client.Post("a", 1, self: true);
@@ -101,11 +101,12 @@ public class Program
 
 		while (true)
 		{
-			logger.LogInformation("Press 'P' to post a value, 'R' to reset counters, Esc to disconnect and quit...");
+			logger.LogInformation(
+				"Press 'P' to post a value, 'R' to reset counters, Esc to disconnect and quit");
 			var keyInfo = Console.ReadKey(true);
 			if (keyInfo.KeyChar == 'p')
 			{
-				logger.LogInformation("Sending data from one client...");
+				logger.LogInformation("Sending data from one client");
 				await clients[0].Post("a", 1, self: true);
 				await Task.Delay(5000);
 			}
@@ -117,7 +118,7 @@ public class Program
 			}
 			else if (keyInfo.Key == ConsoleKey.Escape)
 			{
-				logger.LogInformation("Disconnecting...");
+				logger.LogInformation("Disconnecting");
 				break;
 			}
 		}
@@ -136,7 +137,7 @@ public class Program
 		await client.Observe("a");
 		await client.Post("a", 1, self: true);
 
-		appLogger.LogInformation("Press any key to disconnect and quit...");
+		appLogger.LogInformation("Press any key to disconnect and quit");
 		Console.ReadKey(true);
 
 		await client.DisposeAsync();
@@ -153,19 +154,19 @@ public class Program
 
 		//new DeepConvertTests().RunAll();
 
-		appLogger.LogInformation("Starting client...");
+		appLogger.LogInformation("Starting client");
 		var client2 = new RmpClient(logger: client2Logger);
 		client2.ConnectTcp("127.0.0.1", 9999);
 		//await Task.Delay(20000);
 
-		appLogger.LogInformation("Starting server...");
+		appLogger.LogInformation("Starting server");
 		await using (var router = new RmpRouter(logger: (ILogger<RmpRouter>)serverLogger))
 		{
 			router.StartServer("127.0.0.1", 9999);
 			appLogger.LogInformation("Server started");
 			await Task.Delay(500);
 
-			appLogger.LogInformation("Starting client...");
+			appLogger.LogInformation("Starting client");
 			var client = new RmpClient(
 				authenticate: async (handshakeSerializer, clientContext) =>
 				{
@@ -193,34 +194,34 @@ public class Program
 			appLogger.LogInformation("Connected to server");
 			await Task.Delay(1000);
 
-			appLogger.LogInformation("Observing topics...");
+			appLogger.LogInformation("Observing topics");
 			var observeTask = client.Observe("B");
 			await Task.Delay(30);
 			var result = await client.Observe("A*");
-			appLogger.LogInformation($"Result: {result}");
+			appLogger.LogInformation("Result: {Result}", result);
 			result = await observeTask;
-			appLogger.LogInformation($"Result: {result}");
+			appLogger.LogInformation("Result: {Result}", result);
 			await Task.Delay(1000);
 
-			appLogger.LogInformation("Observing topics...");
+			appLogger.LogInformation("Observing topics");
 			result = await client2.Observe("A*");
-			appLogger.LogInformation($"Result: {result}");
+			appLogger.LogInformation("Result: {Result}", result);
 			await Task.Delay(1000);
 
-			appLogger.LogInformation("Posting data...");
+			appLogger.LogInformation("Posting data");
 			await client.Post("A1", 123, self: true);
 			await Task.Delay(1000);
 
 			await client.DisposeAsync();
 
-			appLogger.LogInformation("Press any key to stop the server...");
+			appLogger.LogInformation("Press any key to stop the server");
 			Console.ReadKey(true);
 		}
 
 		await Task.Delay(10000);
 		await client2.DisposeAsync();
 
-		appLogger.LogInformation("Server stopped.");
+		appLogger.LogInformation("Server stopped");
 	}
 
 	public static async Task Main/*_RmpEmptyConversation*/(string[] args)
@@ -231,14 +232,14 @@ public class Program
 
 		appLogger.LogInformation("Hello, Messaging!");
 
-		appLogger.LogInformation("Starting server...");
+		appLogger.LogInformation("Starting server");
 		await using (var router = new RmpRouter(logger: (ILogger<RmpRouter>)serverLogger))
 		{
 			router.StartServer("127.0.0.1", 9999);
 			appLogger.LogInformation("Server started");
 			await Task.Delay(500);
 
-			appLogger.LogInformation("Starting client...");
+			appLogger.LogInformation("Starting client");
 			var client = new RmpClient(
 				authenticate: async (handshakeSerializer, clientContext) =>
 				{
@@ -266,12 +267,12 @@ public class Program
 			appLogger.LogInformation("Connected to server");
 			await Task.Delay(1000);
 
-			appLogger.LogInformation("Press any key to stop the client and server...");
+			appLogger.LogInformation("Press any key to stop the client and server");
 			Console.ReadKey(true);
 
 			await client.DisposeAsync();
 		}
 		await Task.Delay(1000);
-		appLogger.LogInformation("Server stopped.");
+		appLogger.LogInformation("Server stopped");
 	}
 }

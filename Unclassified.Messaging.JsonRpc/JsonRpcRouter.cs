@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Implementations;
 using Unclassified.Messaging.Infrastructure;
@@ -54,7 +54,7 @@ public class JsonRpcRouter : IAsyncDisposable
 	{
 		// TODO: Allow the user of this class to register methods or handle requests directly
 		var jsonRpcMessage = (JsonRpcMessage)message;
-		logger?.LogInformation($"Received {jsonRpcMessage}");
+		logger?.LogInformation("Received {Message}", jsonRpcMessage);
 		throw new NotImplementedException($"Method \"{jsonRpcMessage.Method}\" not implemented.");
 	}
 
@@ -64,13 +64,17 @@ public class JsonRpcRouter : IAsyncDisposable
 		switch (state)
 		{
 			case ConnectionState.Connected:
-				logger?.LogInformation($"Client is connected from: {clientContext.Connection.Address}");
+				logger?.LogInformation(
+					"Client is connected from: {Address}",
+					clientContext.Connection.Address);
 				break;
 			case ConnectionState.HandshakeComplete:
 				// Not reached for this type
 				break;
 			case ConnectionState.Disconnected:
-				logger?.LogInformation($"Client is disconnected from: {clientContext.Connection.Address}");
+				logger?.LogInformation(
+					"Client is disconnected from: {Address}",
+					clientContext.Connection.Address);
 				break;
 		}
 		return Task.CompletedTask;

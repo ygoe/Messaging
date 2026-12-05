@@ -173,11 +173,15 @@ public class MessagingCore
 			bool logException = true;
 			try
 			{
-				if (subsequentConnectErrorCount <= maxLogCount)
+				if (subsequentConnectErrorCount < maxLogCount)
 				{
-					bool lastLog = subsequentConnectErrorCount == maxLogCount;
-					string lastMsg = lastLog ? " (last log message until success or stop)" : "";
-					logger?.LogDebug("Client connecting to {Target}" + lastMsg, connectionFactory.Target);
+					logger?.LogDebug("Client connecting to {Target}", connectionFactory.Target);
+				}
+				else if (subsequentConnectErrorCount == maxLogCount)
+				{
+					logger?.LogDebug(
+						"Client connecting to {Target} (last log message until success or stop)",
+						connectionFactory.Target);
 				}
 				connectionStopwatch.Reset();
 				IConnection clientConnection;
@@ -221,7 +225,10 @@ public class MessagingCore
 				// Disconnected: allow waiting for the next connection
 				clientConnectedTcs = new TaskCompletionSource();
 				localClientContext = null;
-				logger?.LogDebug($"Client disconnected{(success ? "" : " (after error)")} from {{Target}}", connectionFactory.Target);
+				if (success)
+					logger?.LogDebug("Client disconnected from {Target}", connectionFactory.Target);
+				else
+					logger?.LogDebug("Client disconnected from {Target} after an error", connectionFactory.Target);
 			}
 			catch (Exception ex)
 			{
@@ -230,12 +237,11 @@ public class MessagingCore
 				subsequentConnectErrorCount++;
 				if (subsequentConnectErrorCount <= maxLogCount)
 				{
-					bool lastLog = subsequentConnectErrorCount == maxLogCount;
-					string lastMsg = lastLog ? " (Last log message until success or stop.)" : "";
-					if (logException)
-						logger?.LogError(ex, "Client connect to {Target} failed. {Message}" + lastMsg, connectionFactory.Target, ex.Message);
-					else
-						logger?.LogError("Client connect to {Target} failed. {Message}" + lastMsg, connectionFactory.Target, ex.Message);
+					LogConnectError(
+						logException ? ex : null,
+						connectionFactory.Target,
+						ex.Message,
+						isLastLog: subsequentConnectErrorCount == maxLogCount);
 				}
 			}
 			connectionStopwatch.Stop();
@@ -262,6 +268,30 @@ public class MessagingCore
 		{
 			// Expected
 			return false;
+		}
+	}
+
+	/// <summary>
+	/// Logs a failed connection attempt of the client.
+	/// </summary>
+	/// <param name="ex">The exception to log, or null to log only its message.</param>
+	/// <param name="target">The target that the client tried to connect to.</param>
+	/// <param name="message">The message of the exception.</param>
+	/// <param name="isLastLog">Indicates whether no further failed attempt will be logged until the
+	///   client is connected or stopped.</param>
+	private void LogConnectError(Exception? ex, string target, string message, bool isLastLog)
+	{
+		if (isLastLog)
+		{
+			logger?.LogError(
+				ex,
+				"Client connect to {Target} failed: {Message} (last log message until success or stop)",
+				target,
+				message);
+		}
+		else
+		{
+			logger?.LogError(ex, "Client connect to {Target} failed: {Message}", target, message);
 		}
 	}
 
@@ -308,7 +338,7 @@ public class MessagingCore
 					}
 					catch (Exception ex)
 					{
-						logger?.LogError(ex, "Error during connection. {Message}", ex.Message);
+						logger?.LogError(ex, "Error during connection: {Message}", ex.Message);
 					}
 				}).Forget(logger);
 
@@ -442,7 +472,7 @@ public class MessagingCore
 			if (sendHandler != null)
 				await sendHandler(clientContext).ConfigureAwait(false);
 
-			logger?.LogTrace("Waiting for response with ID {Id}...", messageId);
+			logger?.LogTrace("Waiting for response with ID {Id}", messageId);
 			IMessage response;
 			using (cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken)))
 			{
@@ -626,7 +656,7 @@ public class MessagingCore
 			byte[] data = new byte[bufferSize];
 			while (!error)
 			{
-				logger?.LogTrace("Reading from connection...");
+				logger?.LogTrace("Reading from connection");
 				int len;
 				try
 				{
@@ -637,7 +667,7 @@ public class MessagingCore
 					// Connection closed locally or reset
 					if (!stopCts.IsCancellationRequested)
 					{
-						logger?.LogDebug("Connection read failed, probably connection closed. -- " + ex.Message);
+						logger?.LogDebug("Connection read failed, probably closed: {Message}", ex.Message);
 					}
 					len = 0;
 				}
@@ -787,7 +817,7 @@ public class MessagingCore
 	{
 		try
 		{
-			logger?.LogTrace("Waiting for handshake...");
+			logger?.LogTrace("Waiting for handshake");
 			var receivedTask = clientContext.WaitForHandshakeReceived(clientContext.HandshakeSerializer!.Timeout);
 			await Task.WhenAny(receivedTask, disconnectTask).ConfigureAwait(false);
 			if (disconnectTask.IsCompleted)
@@ -798,7 +828,7 @@ public class MessagingCore
 			if (!await receivedTask.ConfigureAwait(false))
 			{
 				// Handshake timeout: drop connection and retry as usual
-				logger?.LogWarning("Handshake timeout from {Address}. Closing connection.", clientContext.Connection.Address);
+				logger?.LogWarning("Handshake timeout from {Address}, closing connection", clientContext.Connection.Address);
 				clientContext.Connection.Close();
 				return false;
 			}
@@ -806,7 +836,11 @@ public class MessagingCore
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Error waiting for handshake from {Address}. {Message}", clientContext.Connection.Address, ex.Message);
+			logger?.LogError(
+				ex,
+				"Error waiting for handshake from {Address}: {Message}",
+				clientContext.Connection.Address,
+				ex.Message);
 			return false;
 		}
 	}
@@ -827,7 +861,11 @@ public class MessagingCore
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Error sending handshake to {Address}. {Message}", clientContext.Connection.Address, ex.Message);
+			logger?.LogError(
+				ex,
+				"Error sending handshake to {Address}: {Message}",
+				clientContext.Connection.Address,
+				ex.Message);
 		}
 	}
 
@@ -844,19 +882,20 @@ public class MessagingCore
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Failed to parse handshake.");
+			logger?.LogError(ex, "Failed to parse handshake");
 			return false;
 		}
 		try
 		{
-			bool continueConnection = await clientContext.HandshakeSerializer.ValidateReceivedHandshake(clientContext).ConfigureAwait(false);
+			bool continueConnection = await clientContext.HandshakeSerializer
+				.ValidateReceivedHandshake(clientContext).ConfigureAwait(false);
 			clientContext.HandshakeReceived();
 			await HandshakeStep(clientContext).ConfigureAwait(false);
 			return continueConnection;
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Handshake validation failed.");
+			logger?.LogError(ex, "Handshake validation failed");
 			return false;
 		}
 	}
@@ -911,7 +950,7 @@ public class MessagingCore
 				}
 				catch (Exception ex)
 				{
-					logger?.LogError(ex, "HandleRequest error: " + ex.Message);
+					logger?.LogError(ex, "Request handling failed: {Message}", ex.Message);
 				}
 			}).Forget(logger);
 			return true;
@@ -942,43 +981,43 @@ public class MessagingCore
 		}
 		catch (RemoteException ex)
 		{
-			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response");
 			if (message.Id != null)
 				await SendError(clientContext, message.Id, ex.Code, ex.Message).ConfigureAwait(false);
 		}
 		catch (NotSupportedException ex)
 		{
-			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response");
 			if (message.Id != null)
 				await SendError(clientContext, message.Id, RemoteError.NotSupported, "Not supported: " + ex.Message).ConfigureAwait(false);
 		}
 		catch (NotImplementedException ex)
 		{
-			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response");
 			if (message.Id != null)
 				await SendError(clientContext, message.Id, RemoteError.NotFound, "Method not found: " + ex.Message).ConfigureAwait(false);
 		}
 		catch (ArgumentNullException ex)
 		{
-			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response");
 			if (message.Id != null)
 				await SendError(clientContext, message.Id, RemoteError.InvalidData, "Missing data: " + ex.Message).ConfigureAwait(false);
 		}
 		catch (ArgumentOutOfRangeException ex)
 		{
-			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response");
 			if (message.Id != null)
 				await SendError(clientContext, message.Id, RemoteError.InvalidData, "Data out of range: " + ex.Message).ConfigureAwait(false);
 		}
 		catch (ArgumentException ex)
 		{
-			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response");
 			if (message.Id != null)
 				await SendError(clientContext, message.Id, RemoteError.InvalidData, "Invalid data: " + ex.Message).ConfigureAwait(false);
 		}
 		catch (Exception ex)
 		{
-			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response.");
+			logger?.LogDebug(ex, "Catching exception from request handler, passing on as error response");
 			if (message.Id != null)
 				await SendError(clientContext, message.Id, RemoteError.InternalError, "Internal error: " + ex.Message).ConfigureAwait(false);
 		}

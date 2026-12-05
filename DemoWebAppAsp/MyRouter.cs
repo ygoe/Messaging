@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using System.Security.Principal;
 using System.Text.Json.Nodes;
 using Unclassified.Messaging.Infrastructure;
@@ -35,7 +35,8 @@ public class MyRouter : RmpRouter
 		return null;
 	}
 
-	protected override async Task<(string, IIdentity?)> OnClientHandshake(RmpHandshakeData handshakeData, ClientContext connection)
+	protected override async Task<(string, IIdentity?)> OnClientHandshake(
+		RmpHandshakeData handshakeData, ClientContext connection)
 	{
 		await Task.CompletedTask;
 		IIdentity? identity;

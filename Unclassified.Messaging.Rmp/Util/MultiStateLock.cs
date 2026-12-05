@@ -18,7 +18,8 @@ public class MultiStateLock : IDisposable
 
 	private bool IsEntered => enteredCount > 0;
 
-	private bool IsAnyWaitingForHigherState(int state) => waitersByState.Count > 0 && waitersByState.Keys.Last() > state;
+	private bool IsAnyWaitingForHigherState(int state) =>
+		waitersByState.Count > 0 && waitersByState.Keys.Last() > state;
 
 	/// <summary>
 	/// Enters a state. Completes when the state is switched and the caller may enter.
@@ -89,7 +90,8 @@ public class MultiStateLock : IDisposable
 
 				currentState = highestAwaitedState;
 
-				// Complete all waiters for that state (they will re-acquire the mutex and increment enteredCount)
+				// Complete all waiters for that state (they will re-acquire the mutex and increment
+				// enteredCount)
 				foreach (var tcs in waiters)
 				{
 					// Complete outside of the mutex would be fine too, but SetResult is safe here

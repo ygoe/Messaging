@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Implementations;
@@ -91,7 +91,7 @@ public class JsonRpcClient : IAsyncDisposable
 	{
 		// TODO: Allow the user of this class to register methods or handle requests directly
 		var jsonRpcMessage = (JsonRpcMessage)message;
-		logger?.LogInformation($"Received {jsonRpcMessage}");
+		logger?.LogInformation("Received {Message}", jsonRpcMessage);
 		throw new NotImplementedException($"Method \"{jsonRpcMessage.Method}\" not implemented.");
 	}
 

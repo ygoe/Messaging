@@ -9,7 +9,7 @@ namespace Unclassified.Messaging.UnitTests.Rmp;
 [TestClass]
 public sealed class MemoryTopicBufferShould
 {
-	private static readonly DateTime BaseTimeUtc = new(2026, 6, 21, 10, 0, 0, DateTimeKind.Utc);
+	private static readonly DateTime baseTimeUtc = new(2026, 6, 21, 10, 0, 0, DateTimeKind.Utc);
 
 	[TestMethod]
 	[DataRow(2, 0, 0, "")]
@@ -29,11 +29,11 @@ public sealed class MemoryTopicBufferShould
 		for (int minute = 1; minute <= 3; minute++)
 		{
 			buffer.Add(
-				new PostItem { Time = BaseTimeUtc.AddMinutes(minute), Topic = "test.1", Data = minute },
+				new PostItem { Time = baseTimeUtc.AddMinutes(minute), Topic = "test.1", Data = minute },
 				null);
 		}
 
-		var items = buffer.GetItems(null, BaseTimeUtc.AddMinutes(endMinute), startCount, endCount, null);
+		var items = buffer.GetItems(null, baseTimeUtc.AddMinutes(endMinute), startCount, endCount, null);
 
 		Assert.AreEqual(expected, string.Join(", ", items.Select(item => (int?)item.Data)));
 	}

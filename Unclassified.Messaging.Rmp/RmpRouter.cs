@@ -470,7 +470,7 @@ public class RmpRouter : IAsyncDisposable
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Failed to request same watchdog setting from the client.");
+			logger?.LogError(ex, "Failed to request same watchdog setting from the client");
 		}
 		return new RmpMessage();
 	}
@@ -572,7 +572,9 @@ public class RmpRouter : IAsyncDisposable
 				{
 					clients = serverClients.Values.Cast<RmpClientContext>().ToList();
 				}
-				bool exists = clients.Any(c => c.IsObserving(request.ExistsTopic, auth => HasClientAuthorizationInternal(rmpClientContext, auth)));
+				bool exists = clients.Any(c => c.IsObserving(
+					request.ExistsTopic,
+					auth => HasClientAuthorizationInternal(rmpClientContext, auth)));
 				rmpClientContext.PostQueue.Enqueue(new PostItemEx
 				{
 					Topic = request.ExistsTopic,
@@ -759,7 +761,9 @@ public class RmpRouter : IAsyncDisposable
 				{
 					observers = server.ServerClients.Values.Cast<RmpClientContext>().ToList();
 				}
-				observers = observers.Where(o => o.IsObserving(item.Topic!, auth => HasClientAuthorizationInternal(rmpClientContext, auth)));
+				observers = observers.Where(o => o.IsObserving(
+					item.Topic!,
+					auth => HasClientAuthorizationInternal(rmpClientContext, auth)));
 				if (!request.Self)
 					observers = observers.Where(o => o != rmpClientContext);
 				observers = observers.Where(o => CanClientObserveTopicInternal(o, item.Topic!));
@@ -984,12 +988,18 @@ public class RmpRouter : IAsyncDisposable
 	/// </summary>
 	/// <param name="topic">The topic to get items from. If no special topic buffer exists, an empty
 	///   collection is returned.</param>
-	/// <param name="startTime">The earliest time to get items from. If unset, no items are looked up by time.</param>
-	/// <param name="endTime">The latest time to get items up to. If unset, there is no end time limit.</param>
-	/// <param name="startCount">The number of additional items to get before <paramref name="startTime"/>; if that is unset, the latest items up to <paramref name="endTime"/> or now.</param>
-	/// <param name="endCount">The number of additional items to get after <paramref name="endTime"/>.</param>
+	/// <param name="startTime">The earliest time to get items from. If unset, no items are looked
+	///   up by time.</param>
+	/// <param name="endTime">The latest time to get items up to. If unset, there is no end time
+	///   limit.</param>
+	/// <param name="startCount">The number of additional items to get before
+	///   <paramref name="startTime"/>; if that is unset, the latest items up to
+	///   <paramref name="endTime"/> or now.</param>
+	/// <param name="endCount">The number of additional items to get after
+	///   <paramref name="endTime"/>.</param>
 	/// <returns>The post items.</returns>
-	public IEnumerable<PostItem> GetTopicItems(string topic, DateTime? startTime, DateTime? endTime, int startCount, int endCount)
+	public IEnumerable<PostItem> GetTopicItems(
+		string topic, DateTime? startTime, DateTime? endTime, int startCount, int endCount)
 	{
 		var topicBuffer = GetOrCreateTopicBuffer(topic, weak: true);
 		if (topicBuffer == null)
@@ -1001,7 +1011,13 @@ public class RmpRouter : IAsyncDisposable
 
 	#region Observer helper methods
 
-	private async Task InitializeObserver(RmpClientContext clientContext, string topic, DateTime? startTime, DateTime? endTime, int startCount, int endCount)
+	private async Task InitializeObserver(
+		RmpClientContext clientContext,
+		string topic,
+		DateTime? startTime,
+		DateTime? endTime,
+		int startCount,
+		int endCount)
 	{
 		// Don't bother the client with an init message if it didn't request any historic data
 		if (startTime == null && startCount == 0 && endTime == null && endCount == 0)
@@ -1116,7 +1132,9 @@ public class RmpRouter : IAsyncDisposable
 			// Iterate all topics that the client is observing for existence
 			foreach (string topic in existenceObserver.ExistsObservations)
 			{
-				bool exists = clients.Any(c => c.IsObserving(topic, auth => HasClientAuthorizationInternal(existenceObserver, auth)));
+				bool exists = clients.Any(c => c.IsObserving(
+					topic,
+					auth => HasClientAuthorizationInternal(existenceObserver, auth)));
 				state.Entries.Add((existenceObserver, topic, exists));
 			}
 		}
@@ -1129,7 +1147,9 @@ public class RmpRouter : IAsyncDisposable
 		// Iterate all clients and topics that have been collected before
 		foreach (var (existenceObserver, topic, exists) in previousState.Entries)
 		{
-			bool existsNow = previousState.Clients.Any(c => c.IsObserving(topic, auth => HasClientAuthorizationInternal(existenceObserver, auth)));
+			bool existsNow = previousState.Clients.Any(c => c.IsObserving(
+				topic,
+				auth => HasClientAuthorizationInternal(existenceObserver, auth)));
 			if (existsNow != exists)
 			{
 				existenceObserver.PostQueue.Enqueue(new PostItemEx
@@ -1279,12 +1299,14 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="clientContext">The client connection.</param>
 	/// <returns>The handshake confirmation for the client; and an identity to assign to the
 	///   connection, if authenticated.</returns>
-	protected virtual Task<(string Confirmation, IIdentity? Identity)> OnClientHandshake(RmpHandshakeData handshakeData, ClientContext clientContext)
+	protected virtual Task<(string Confirmation, IIdentity? Identity)> OnClientHandshake(
+		RmpHandshakeData handshakeData, ClientContext clientContext)
 	{
 		return Task.FromResult<(string, IIdentity?)>(default);
 	}
 
-	private Task<(string Confirmation, IIdentity? Identity)> OnClientHandshakeInternal(RmpHandshakeData handshakeData, ClientContext clientContext)
+	private Task<(string Confirmation, IIdentity? Identity)> OnClientHandshakeInternal(
+		RmpHandshakeData handshakeData, ClientContext clientContext)
 	{
 		if (clientContext.Connection is LoopbackConnection)
 			return Task.FromResult<(string, IIdentity?)>(("OK", null));
@@ -1298,12 +1320,15 @@ public class RmpRouter : IAsyncDisposable
 	/// </summary>
 	/// <param name="clientContext">The client.</param>
 	/// <param name="topic">The observed topic. May be a pattern expression.</param>
-	/// <param name="startTime">The earliest time to send buffered items from. If unset, no items are looked up by time.</param>
-	/// <param name="startCount">The number of additional buffered items to send before <paramref name="startTime"/>.</param>
+	/// <param name="startTime">The earliest time to send buffered items from. If unset, no items
+	///   are looked up by time.</param>
+	/// <param name="startCount">The number of additional buffered items to send before
+	///   <paramref name="startTime"/>.</param>
 	/// <remarks>
 	/// The base method does nothing and does not need to be called from derived classes.
 	/// </remarks>
-	protected virtual void OnClientObserving(ClientContext clientContext, string topic, DateTime? startTime, int startCount)
+	protected virtual void OnClientObserving(
+		ClientContext clientContext, string topic, DateTime? startTime, int startCount)
 	{
 	}
 
@@ -1361,7 +1386,8 @@ public class RmpRouter : IAsyncDisposable
 	/// <remarks>
 	/// The base method denies all requests and does not need to be called from derived classes.
 	/// </remarks>
-	protected virtual bool HasClientAuthorization(ClientContext clientContext, IIdentity? identity, string auth)
+	protected virtual bool HasClientAuthorization(
+		ClientContext clientContext, IIdentity? identity, string auth)
 	{
 		return false;
 	}
@@ -1380,7 +1406,8 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The original request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>true to continue processing the item; false to discard the item.</returns>
-	protected virtual Task<bool> PreProcessPostItem(PostItem item, RmpMessage request, ClientContext clientContext)
+	protected virtual Task<bool> PreProcessPostItem(
+		PostItem item, RmpMessage request, ClientContext clientContext)
 	{
 		return Task.FromResult(true);
 	}

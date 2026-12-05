@@ -1,4 +1,4 @@
-﻿namespace Unclassified.Messaging.Abstractions;
+namespace Unclassified.Messaging.Abstractions;
 
 /// <summary>
 /// The base structure of a message. The interface only contains those fields that are required for
@@ -10,17 +10,17 @@ public interface IMessage
 	/// <summary>
 	/// Gets or sets the message ID used for request-response association.
 	/// </summary>
-	long? Id { get; set; }
+	public long? Id { get; set; }
 
 	/// <summary>
 	/// Gets a value indicating whether the message is a response to a request.
 	/// </summary>
-	bool IsResponse { get; }
+	public bool IsResponse { get; }
 
 	/// <summary>
 	/// Gets a value indicating whether the message indicates an error condition.
 	/// </summary>
-	bool IsError { get; }
+	public bool IsError { get; }
 
 	/// <summary>
 	/// Sets the message fields to indicate an error. This method is only used by the infrastructure
@@ -29,10 +29,10 @@ public interface IMessage
 	/// </summary>
 	/// <param name="code">The well-known error code.</param>
 	/// <param name="message">The error message.</param>
-	void SetError(RemoteError code, string? message);
+	public void SetError(RemoteError code, string? message);
 
 	/// <summary>
 	/// Gets and appropriate exception if the message fields indicate an error condition.
 	/// </summary>
-	Exception GetException();
+	public Exception GetException();
 }

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -348,9 +348,14 @@ public class RmpMessage : IMessage
 			string noResponse = Id == null ? " (no response)" : "";
 			string details = Action switch
 			{
-				Actions.Observe => !string.IsNullOrWhiteSpace(ExistsTopic) ? $" exists {ExistsTopic}" : $" {Topic}",
-				Actions.Unobserve => !string.IsNullOrWhiteSpace(ExistsTopic) ? $" exists {ExistsTopic}" : Handle != null ? $" #{Handle}" : $" {Topic}",
-				Actions.Post when Data != null => $" {Topic}: {Data.ToJsonString(new JsonSerializerOptions { WriteIndented = false })}",
+				Actions.Observe => !string.IsNullOrWhiteSpace(ExistsTopic) ?
+					$" exists {ExistsTopic}" :
+					$" {Topic}",
+				Actions.Unobserve => !string.IsNullOrWhiteSpace(ExistsTopic) ?
+					$" exists {ExistsTopic}" :
+					Handle != null ? $" #{Handle}" : $" {Topic}",
+				Actions.Post when Data != null =>
+					$" {Topic}: {Data.ToJsonString(new JsonSerializerOptions { WriteIndented = false })}",
 				Actions.Post => $" {Topic}",
 				Actions.Init => $" {Topic}",
 				Actions.Abort => $" {PostId}",

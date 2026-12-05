@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using Unclassified.Messaging.Rmp;
 
 namespace DemoTcpServer;

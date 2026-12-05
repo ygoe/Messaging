@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
@@ -55,7 +55,8 @@ public class RmpClient : IAsyncDisposable
 		public string? Auth;
 		public PostHandlerDelegate? Handler;
 
-		public DateTime? StartTime => RelativeStart != 0 ? DateTime.UtcNow.AddMilliseconds(RelativeStart) : null;
+		public DateTime? StartTime =>
+			RelativeStart != 0 ? DateTime.UtcNow.AddMilliseconds(RelativeStart) : null;
 	}
 
 	#endregion Private data
@@ -594,14 +595,21 @@ public class RmpClient : IAsyncDisposable
 			Timeout = (int?)timeout?.TotalSeconds
 		};
 
-		async void Abort()
+		void Abort()
+		{
+			SendAbort().Forget(logger);
+		}
+
+		async Task SendAbort()
 		{
 			var abortMessage = new RmpMessage
 			{
 				Action = RmpMessage.Actions.Abort,
 				PostId = message.Id
 			};
-			await client.SendWithoutResponse(abortMessage, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+			await client
+				.SendWithoutResponse(abortMessage, cancellationToken: CancellationToken.None)
+				.ConfigureAwait(false);
 		}
 
 		if (progress != null)
@@ -694,7 +702,14 @@ public class RmpClient : IAsyncDisposable
 		}
 		var tasks = observations
 			.Select(o => !o.Existence ?
-				Observe(o.Topic, startTime: o.StartTime, startCount: o.StartCount, priority: o.Priority, exclusive: o.Exclusive, auth: o.Auth, handler: o.Handler) :
+				Observe(
+					o.Topic,
+					startTime: o.StartTime,
+					startCount: o.StartCount,
+					priority: o.Priority,
+					exclusive: o.Exclusive,
+					auth: o.Auth,
+					handler: o.Handler) :
 				ObserveExists(o.Topic, handler: o.Handler));
 		try
 		{
@@ -703,7 +718,7 @@ public class RmpClient : IAsyncDisposable
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Some observations could not be restored after a client reconnect.");
+			logger?.LogError(ex, "Some observations could not be restored after a client reconnect");
 			await OnConnection(ConnectionState.PartiallyRestored, clientContext).ConfigureAwait(false);
 		}
 	}
@@ -717,7 +732,7 @@ public class RmpClient : IAsyncDisposable
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Watchdog could not be restored after a client reconnect.");
+			logger?.LogError(ex, "Watchdog could not be restored after a client reconnect");
 		}
 	}
 
@@ -872,11 +887,13 @@ public class RmpClient : IAsyncDisposable
 				CancellationToken = cts.Token,
 				Progress = progressSender
 			};
-			if ((item is PostItemSet || item.Exists == null) && postHandlers.TryGetValue(topic, out var postHandler))
+			if ((item is PostItemSet || item.Exists == null) &&
+				postHandlers.TryGetValue(topic, out var postHandler))
 			{
 				result = await postHandler(postContext).ConfigureAwait(false);
 			}
-			else if (item is not PostItemSet && item.Exists != null && existHandlers.TryGetValue(topic, out var existHandler))
+			else if (item is not PostItemSet && item.Exists != null &&
+				existHandlers.TryGetValue(topic, out var existHandler))
 			{
 				result = await existHandler(postContext).ConfigureAwait(false);
 			}

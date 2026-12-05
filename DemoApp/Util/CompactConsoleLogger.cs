@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2023, Yves Goergen, https://ygoe.de
+// Copyright (c) 2023, Yves Goergen, https://ygoe.de
 //
 // Copying and distribution of this file, with or without modification, are permitted provided the
 // copyright notice and this notice are preserved. This file is offered as-is, without any warranty.
@@ -27,7 +27,8 @@ internal class CompactConsoleLogger : ILogger
 
 	static CompactConsoleLogger()
 	{
-		Task.Run(() => queue.RunDequeueForever(PrintLogEntry));
+		// The returned task never fails, so it needs no observer
+		_ = Task.Run(() => queue.RunDequeueForever(PrintLogEntry));
 	}
 
 	#endregion Static members
@@ -49,7 +50,10 @@ internal class CompactConsoleLogger : ILogger
 	/// <param name="getCurrentConfig">A function that returns the current logger configuration.</param>
 	/// <param name="minLevel">The minimum log level to print to the console. Log entries with a
 	///   level below that will not be printed.</param>
-	public CompactConsoleLogger(string? name, Func<CompactConsoleLoggerConfiguration>? getCurrentConfig = null, LogLevel minLevel = LogLevel.Trace)
+	public CompactConsoleLogger(
+		string? name,
+		Func<CompactConsoleLoggerConfiguration>? getCurrentConfig = null,
+		LogLevel minLevel = LogLevel.Trace)
 	{
 		this.name = name;
 		this.getCurrentConfig = getCurrentConfig;
@@ -71,7 +75,12 @@ internal class CompactConsoleLogger : ILogger
 		return logLevel >= minLevel;
 	}
 
-	public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+	public void Log<TState>(
+		LogLevel logLevel,
+		EventId eventId,
+		TState state,
+		Exception? exception,
+		Func<TState, Exception?, string> formatter)
 	{
 		if (!IsEnabled(logLevel))
 			return;
@@ -294,8 +303,10 @@ public static class CompactConsoleLoggerExtensions
 	public static ILoggingBuilder AddCompactConsoleLogger(this ILoggingBuilder builder)
 	{
 		builder.AddConfiguration();
-		builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, CompactConsoleLoggerProvider>());
-		LoggerProviderOptions.RegisterProviderOptions<CompactConsoleLoggerConfiguration, CompactConsoleLoggerProvider>(builder.Services);
+		builder.Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<ILoggerProvider, CompactConsoleLoggerProvider>());
+		LoggerProviderOptions.RegisterProviderOptions<CompactConsoleLoggerConfiguration, CompactConsoleLoggerProvider>(
+			builder.Services);
 		return builder;
 	}
 
@@ -307,7 +318,8 @@ public static class CompactConsoleLoggerExtensions
 	/// <returns>The <paramref name="builder"/>.</returns>
 	[RequiresDynamicCode(RequiresDynamicCodeMessage)]
 	[RequiresUnreferencedCode(TrimmingRequiresUnreferencedCodeMessage)]
-	public static ILoggingBuilder AddCompactConsoleLogger(this ILoggingBuilder builder, Action<CompactConsoleLoggerConfiguration> configure)
+	public static ILoggingBuilder AddCompactConsoleLogger(
+		this ILoggingBuilder builder, Action<CompactConsoleLoggerConfiguration> configure)
 	{
 		builder.AddCompactConsoleLogger();
 		builder.Services.Configure(configure);

@@ -15,9 +15,11 @@ public sealed class RmpClientShould
 		this.testContext = testContext;
 	}
 
-	// The router only answers a confirmed post when every observer has answered or the timeout has
-	// elapsed. Once the client is gone, that answer can no longer arrive, so the wait must end
-	// with the connection.
+	/// <remarks>
+	/// The router only answers a confirmed post when every observer has answered or the timeout has
+	/// elapsed. Once the client is gone, that answer can no longer arrive, so the wait must end with
+	/// the connection.
+	/// </remarks>
 	[TestMethod]
 	public async Task FailPendingConfirmedPostWhenDisposed()
 	{

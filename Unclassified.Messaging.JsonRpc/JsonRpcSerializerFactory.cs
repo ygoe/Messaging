@@ -1,4 +1,4 @@
-﻿using Unclassified.Messaging.Abstractions;
+using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Implementations;
 using Unclassified.Messaging.Infrastructure;
 

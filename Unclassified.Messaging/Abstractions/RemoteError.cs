@@ -1,4 +1,4 @@
-﻿namespace Unclassified.Messaging.Abstractions;
+namespace Unclassified.Messaging.Abstractions;
 
 /// <summary>
 /// Defines general remote error codes.
