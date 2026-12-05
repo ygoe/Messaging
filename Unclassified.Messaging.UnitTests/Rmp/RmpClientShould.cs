@@ -28,9 +28,16 @@ public sealed partial class RmpClientShould
 	{
 		await using var router = new RmpRouter();
 		var now = DateTime.UtcNow;
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
-		await router.Post("test.1", data: 1, time: now.AddSeconds(-2));
-		await router.Post("test.1", data: 2, time: now.AddSeconds(-1));
+		await router.Post(
+			"test.1",
+			data: 1,
+			time: now.AddSeconds(-2),
+			cancellationToken: TestContext.CancellationToken);
+		await router.Post(
+			"test.1",
+			data: 2,
+			time: now.AddSeconds(-1),
+			cancellationToken: TestContext.CancellationToken);
 		var client = router.GetClient();
 		await client.Connected.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		var historyItems = new TaskCompletionSource<IReadOnlyList<PostItem>>(

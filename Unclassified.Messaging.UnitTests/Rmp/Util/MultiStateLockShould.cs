@@ -87,4 +87,24 @@ public sealed class MultiStateLockShould
 
 		Assert.IsFalse(isLowEnteredWithHigh);
 	}
+
+	/// <summary>
+	/// Checks that a cancelled wait for a higher state does not keep the waiters of a lower state
+	/// out when the last user leaves.
+	/// </summary>
+	[TestMethod]
+	public async Task LetInLowerStateWhenHigherWaitIsCancelled()
+	{
+		using var multiStateLock = new MultiStateLock();
+		using var highWaitCts = new CancellationTokenSource();
+		await multiStateLock.WaitAsync(3, TestContext.CancellationToken);
+		var lowEnter = multiStateLock.WaitAsync(1, TestContext.CancellationToken);
+		var highEnter = multiStateLock.WaitAsync(2, highWaitCts.Token);
+		highWaitCts.Cancel();
+		await Task.WhenAny(highEnter).WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		await multiStateLock.LeaveAsync();
+
+		await lowEnter.WaitAsync(WaitLimit, TestContext.CancellationToken);
+	}
 }

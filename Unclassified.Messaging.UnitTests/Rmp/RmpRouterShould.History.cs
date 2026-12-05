@@ -20,8 +20,11 @@ public sealed partial class RmpRouterShould
 		var now = DateTime.UtcNow;
 		for (int i = 1; i <= 3; i++)
 		{
-			// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
-			await router.Post("test.1", data: i, time: now.AddSeconds(i - 4));
+			await router.Post(
+				"test.1",
+				data: i,
+				time: now.AddSeconds(i - 4),
+				cancellationToken: TestContext.CancellationToken);
 		}
 		var client = router.GetClient();
 		var historyItems = new TaskCompletionSource<IReadOnlyList<PostItem>>(
@@ -80,8 +83,7 @@ public sealed partial class RmpRouterShould
 		await using var router = new RmpRouter();
 		foreach (string topic in new[] { "test.1", "test.2", "other.1" })
 		{
-			// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
-			await router.Post(topic, data: 1);
+			await router.Post(topic, data: 1, cancellationToken: TestContext.CancellationToken);
 		}
 		var client = router.GetClient();
 		var historyTopics = new ConcurrentQueue<string>();
@@ -119,9 +121,8 @@ public sealed partial class RmpRouterShould
 	public async Task SendNoHistoryToObserverWithoutPermission()
 	{
 		await using var router = new AuthorizingRouter();
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
-		await router.Post("secret.1", data: 1);
-		await router.Post("open.1", data: 2);
+		await router.Post("secret.1", data: 1, cancellationToken: TestContext.CancellationToken);
+		await router.Post("open.1", data: 2, cancellationToken: TestContext.CancellationToken);
 		int port = LoopbackTcp.StartLoopbackServer(router);
 		await using var client = await ConnectTcpClient(port);
 		var historyTopics = new ConcurrentQueue<string?>();

@@ -72,7 +72,7 @@ public sealed partial class RmpClientShould
 			.WaitForRequestAfterReconnect(request => request.Topic == "test.1")
 			.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
-		await router.Post("test.1", data: 1);
+		await router.Post("test.1", data: 1, cancellationToken: TestContext.CancellationToken);
 		int data = await receivedData.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		Assert.AreEqual(1, data);

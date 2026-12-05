@@ -56,6 +56,12 @@ internal class RmpClientContext : ClientContext
 
 	internal IProgress<RmpMessage>? NullConnectionProgress { get; set; }
 
+	/// <summary>
+	/// Gets or sets the token that ends the wait of a post through
+	/// <see cref="RmpRouter.Post"/>, which has no connection to cancel the wait otherwise.
+	/// </summary>
+	internal CancellationToken NullConnectionCancellationToken { get; set; }
+
 	#endregion Post properties
 
 	#region Observations

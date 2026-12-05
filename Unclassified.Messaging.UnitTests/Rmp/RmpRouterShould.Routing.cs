@@ -38,12 +38,12 @@ public sealed partial class RmpRouterShould
 		await ObserveWithName(clientB, "B", priorityB);
 		await ObserveWithName(clientC, "C", priorityC);
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
 		var response = await router.Post(
 			"test.1",
 			single: true,
 			confirm: true,
-			timeout: TimeSpan.FromSeconds(5));
+			timeout: TimeSpan.FromSeconds(5),
+			cancellationToken: TestContext.CancellationToken);
 
 		Assert.AreEqual(expectedName, FormatResultNames(response));
 	}
@@ -65,12 +65,12 @@ public sealed partial class RmpRouterShould
 		await ObserveWithName(router.GetClient(), "internal");
 		await ObserveWithName(tcpClient, "tcp");
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
 		var response = await router.Post(
 			"test.1",
 			user: user,
 			confirm: true,
-			timeout: TimeSpan.FromSeconds(5));
+			timeout: TimeSpan.FromSeconds(5),
+			cancellationToken: TestContext.CancellationToken);
 
 		Assert.AreEqual(expectedNames, FormatResultNames(response));
 	}
@@ -92,13 +92,13 @@ public sealed partial class RmpRouterShould
 			TestContext.CancellationToken);
 		await client.Observe("test.1", cancellationToken: TestContext.CancellationToken);
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
 		await router.Post(
 			"test.1",
 			anonymous: isAnonymous,
 			confirm: true,
 			timeout: TimeSpan.FromSeconds(5),
-			identity: new GenericIdentity("alice"));
+			identity: new GenericIdentity("alice"),
+			cancellationToken: TestContext.CancellationToken);
 
 		Assert.AreSequenceEqual([expectedUser], client.ReceivedUsers);
 	}
@@ -161,12 +161,12 @@ public sealed partial class RmpRouterShould
 			handler: CreateNamedHandler("admin"),
 			cancellationToken: TestContext.CancellationToken);
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
 		var response = await router.Post(
 			"test.1",
 			confirm: true,
 			timeout: TimeSpan.FromSeconds(5),
-			identity: senderName != null ? new GenericIdentity(senderName) : null);
+			identity: senderName != null ? new GenericIdentity(senderName) : null,
+			cancellationToken: TestContext.CancellationToken);
 
 		Assert.HasCount(expectedCount, response!.Data!.AsArray());
 	}
@@ -188,11 +188,11 @@ public sealed partial class RmpRouterShould
 		};
 		await client.Observe("secret.1", cancellationToken: TestContext.CancellationToken);
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
 		var response = await router.Post(
 			"secret.1",
 			confirm: true,
-			timeout: TimeSpan.FromSeconds(5));
+			timeout: TimeSpan.FromSeconds(5),
+			cancellationToken: TestContext.CancellationToken);
 
 		Assert.IsEmpty(response!.Data!.AsArray());
 		Assert.IsEmpty(receivedTopics);
@@ -218,8 +218,11 @@ public sealed partial class RmpRouterShould
 			},
 			cancellationToken: TestContext.CancellationToken);
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
-		var response = await router.Post("test.1", confirm: true, timeout: TimeSpan.FromSeconds(1));
+		var response = await router.Post(
+			"test.1",
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(1),
+			cancellationToken: TestContext.CancellationToken);
 
 		var outcomes = response!.Data!.AsArray()
 			.Select(result => (string?)result!["data"] ?? (string?)result!["error"])
@@ -253,8 +256,55 @@ public sealed partial class RmpRouterShould
 			},
 			cancellationToken: TestContext.CancellationToken);
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
-		await router.Post("test.1", confirm: true, timeout: TimeSpan.FromSeconds(1));
+		await router.Post(
+			"test.1",
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(1),
+			cancellationToken: TestContext.CancellationToken);
+
+		await aborted.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
+	}
+
+	/// <summary>
+	/// Checks that an observer that has not answered a confirmed post in time is told to abort,
+	/// also when the caller of the post has stopped waiting before.
+	/// </summary>
+	[TestMethod]
+	public async Task AbortObserverThatAnswersLateAfterWaitIsCancelled()
+	{
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var handlerEntered = new TaskCompletionSource(
+			TaskCreationOptions.RunContinuationsAsynchronously);
+		var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		await client.Observe(
+			"test.1",
+			handler: async context =>
+			{
+				handlerEntered.TrySetResult();
+				try
+				{
+					await Task.Delay(WaitLimit, context.CancellationToken);
+				}
+				catch (OperationCanceledException)
+				{
+					aborted.TrySetResult();
+					throw;
+				}
+				return null;
+			},
+			cancellationToken: TestContext.CancellationToken);
+		using var postCts = CancellationTokenSource.CreateLinkedTokenSource(
+			TestContext.CancellationToken);
+		var post = router.Post(
+			"test.1",
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(1),
+			cancellationToken: postCts.Token);
+		await handlerEntered.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		postCts.Cancel();
+		await Task.WhenAny(post).WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		await aborted.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
 	}
@@ -280,12 +330,12 @@ public sealed partial class RmpRouterShould
 			},
 			cancellationToken: TestContext.CancellationToken);
 
-		// Don't pass a cancellation token to abortCancellationToken as MSTEST0049 would suggest
 		await router.Post(
 			"test.1",
 			confirm: true,
 			timeout: TimeSpan.FromSeconds(30),
-			progress: progress);
+			progress: progress,
+			cancellationToken: TestContext.CancellationToken);
 
 		var message = await progress.Reported.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		Assert.AreEqual(50, message.Data!.GetValue<int>());

@@ -712,21 +712,7 @@ public class RmpRouter : IAsyncDisposable
 	protected virtual async Task<RmpMessage?> OnPost(RmpMessage request, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
-
-		if (string.IsNullOrWhiteSpace(request.Topic))
-			throw new ArgumentException("Missing topic.");
-		if (!new Glob(request.Topic).IsFixed)
-			throw new ArgumentException("Topic must not be a pattern.");
-		if (request.Id != null && request.Confirm && request.Timeout != null)
-		{
-			if (request.Timeout <= 0)
-				throw new ArgumentException("Confirmation timeout must be a positive number.");
-			if ((long)request.Timeout * 1000 > int.MaxValue)
-				throw new ArgumentException("Confirmation timeout exceeds maximum value.");
-		}
-
-		if (!CanClientPostToTopicInternal(rmpClientContext, request.Topic))
-			throw new UnauthorizedAccessException("Not allowed to post to this topic.");
+		ValidatePostRequest(request, rmpClientContext);
 
 		var item = PostItem.FromMessage(request);
 		// All items added to topic buffers must have a time. So timestamp all received items.
@@ -746,122 +732,230 @@ public class RmpRouter : IAsyncDisposable
 				new RmpMessage();
 		}
 
-		var confirmationResponses = new List<Task<RmpMessage>>();
 		CancellationTokenSource? timeoutCts = null;
 		CancellationTokenSource? abortCts = null;
-		var timeoutCancelToken = CancellationToken.None;
-		var abortCancelToken = CancellationToken.None;
-		if (request.Id != null && request.Confirm)
+		bool isConfirmed = request.Id != null && request.Confirm;
+		if (isConfirmed)
 		{
 			if (request.Timeout != null)
 			{
-				timeoutCts = new CancellationTokenSource(TimeSpan.FromMilliseconds((long)request.Timeout * 1000));
-				timeoutCancelToken = timeoutCts.Token;
+				var timeout = TimeSpan.FromSeconds((long)request.Timeout);
+				timeoutCts = new CancellationTokenSource(timeout);
 			}
 			abortCts = new CancellationTokenSource();
-			abortCancelToken = abortCts.Token;
-			rmpClientContext.PostAbortCtsById.TryAdd((long)request.Id, abortCts);
+			rmpClientContext.PostAbortCtsById.TryAdd((long)request.Id!, abortCts);
 		}
 
+		var cancellationToken = rmpClientContext.NullConnectionCancellationToken;
+		// The confirmations that the observers still send when the caller has stopped waiting
+		Task? unawaitedConfirmations = null;
 		try
 		{
-			await pubSubLock.WaitAsync(1).ConfigureAwait(false);
+			List<Task<RmpMessage>> confirmationResponses;
+			await pubSubLock.WaitAsync(1, cancellationToken).ConfigureAwait(false);
 			try
 			{
-				if (!item.Confirm && rmpClientContext.AddToTopicBuffer)
-				{
-					// Add item to local buffer.
-					// This must be done in the lock to prevent new observers after adding to the buffer
-					// 1. be initialised from the buffer, and
-					// 2. then be served as observers again below.
-					var topicBuffer = GetOrCreateTopicBuffer(item.Topic!, weak: false);
-					topicBuffer?.Add(item, rmpClientContext);
-				}
-
-				// Notify observer tasks (routing is asynchronous)
-				IEnumerable<RmpClientContext> observers;
-				lock (server.ServerClients)
-				{
-					observers = server.ServerClients.Values.Cast<RmpClientContext>().ToList();
-				}
-				observers = observers.Where(o => o.IsObserving(
-					item.Topic!,
-					auth => HasClientAuthorizationInternal(rmpClientContext, auth)));
-				if (!request.Self)
-					observers = observers.Where(o => o != rmpClientContext);
-				observers = observers.Where(o => CanClientObserveTopicInternal(o, item.Topic!));
-				if (!string.IsNullOrWhiteSpace(request.User))
-					observers = observers.Where(o => o.Identity?.Name == request.User);
-				if (request.Single)
-					observers = observers.OrderByDescending(o => o.GetTopicPriorityAndTime(item.Topic!)).Take(1);
-
-				int observerInstance = 1;
-				foreach (var observer in observers)
-				{
-					var itemExCopy = new PostItemEx(item);
-					if (observer != rmpClientContext)
-						itemExCopy.Self = false;
-					if (!request.Anonymous)
-						itemExCopy.User = rmpClientContext.Identity?.Name;
-					if (itemExCopy.Confirm)
-					{
-						itemExCopy.ConfirmationResponse = new TaskCompletionSource<RmpMessage>();
-						confirmationResponses.Add(itemExCopy.ConfirmationResponse.Task);
-						itemExCopy.TimeoutCancellationToken = timeoutCancelToken;
-						itemExCopy.AbortCancellationToken = abortCancelToken;
-						itemExCopy.Progress = new DelegateProgress<RmpMessage>(message =>
-						{
-							if (rmpClientContext.Connection is NullConnection)
-								rmpClientContext.NullConnectionProgress?.Report(message);
-							else
-								server.SendWithoutResponse(message, rmpClientContext.Connection).Forget(logger);
-						});
-						itemExCopy.SenderPostId = request.Id;
-						itemExCopy.ObserverInstance = observerInstance++;
-					}
-					observer.PostQueue.Enqueue(itemExCopy);
-					// Wake up observer immediately because we can only enqueue a single item at a
-					// time and we don't know when more items might arrive
-					observer.NotifyObserversEvent.Set();
-				}
+				confirmationResponses = DispatchPostItem(
+					item,
+					request,
+					rmpClientContext,
+					timeoutCts?.Token ?? CancellationToken.None,
+					abortCts?.Token ?? CancellationToken.None);
 			}
 			finally
 			{
 				await pubSubLock.LeaveAsync().ConfigureAwait(false);
 			}
 
-			var response = new RmpMessage();
-			if (request.Id != null && request.Confirm)
+			if (!isConfirmed)
+				return new RmpMessage();
+
+			// Wait for confirmations from all observers before sending a response.
+			// If no observers were found, the list is empty and an empty result array will be
+			// sent immediately.
+			var allConfirmations = Task.WhenAll(confirmationResponses);
+			try
 			{
-				// Wait for confirmations from all observers before sending a response.
-				// If no observers were found, the list is empty and an empty result array will be
-				// sent immediately.
-				try
-				{
-					await Task.WhenAll(confirmationResponses).ConfigureAwait(false);
-				}
-				catch
-				{
-					// There should be no exceptions. Error responses from observers that have been
-					// thrown as exception automatically have also been converted back to an error
-					// message for this list. If there is an exception, the corresponding response
-					// will be ignored.
-				}
-				response.Data = new JsonArray(confirmationResponses
+				await allConfirmations.WaitAsync(cancellationToken).ConfigureAwait(false);
+			}
+			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+			{
+				unawaitedConfirmations = allConfirmations;
+				throw;
+			}
+			catch
+			{
+				// There should be no exceptions. Error responses from observers that have been
+				// thrown as exception automatically have also been converted back to an error
+				// message for this list. If there is an exception, the corresponding response
+				// will be ignored.
+			}
+			return new RmpMessage
+			{
+				Data = new JsonArray([.. confirmationResponses
 					.Where(task => task.IsCompletedSuccessfully)
 					.Select(task => task.Result)
-					.Select(message => JsonSerializer.SerializeToNode(message, SourceGenerationContext.Default.RmpMessage))
-					.ToArray());
-			}
-			return response;
+					.Select(message => JsonSerializer.SerializeToNode(message, SourceGenerationContext.Default.RmpMessage))])
+			};
 		}
 		finally
 		{
-			timeoutCts?.Dispose();
-			abortCts?.Dispose();
-			if (request.Id != null && abortCts != null)
-				rmpClientContext.PostAbortCtsById.TryRemove((long)request.Id, out _);
+			if (unawaitedConfirmations != null)
+			{
+				ReleasePostWhenConfirmed(
+					unawaitedConfirmations,
+					request,
+					rmpClientContext,
+					timeoutCts,
+					abortCts)
+					.Forget(logger);
+			}
+			else
+			{
+				ReleasePost(request, rmpClientContext, timeoutCts, abortCts);
+			}
 		}
+	}
+
+	/// <summary>
+	/// Checks the topic and the confirmation timeout of a post request, and whether the client may
+	/// post to the topic.
+	/// </summary>
+	private void ValidatePostRequest(RmpMessage request, RmpClientContext rmpClientContext)
+	{
+		if (string.IsNullOrWhiteSpace(request.Topic))
+			throw new ArgumentException("Missing topic.");
+		if (!new Glob(request.Topic).IsFixed)
+			throw new ArgumentException("Topic must not be a pattern.");
+		if (request.Id != null && request.Confirm && request.Timeout != null)
+		{
+			if (request.Timeout <= 0)
+				throw new ArgumentException("Confirmation timeout must be a positive number.");
+			if ((long)request.Timeout * 1000 > int.MaxValue)
+				throw new ArgumentException("Confirmation timeout exceeds maximum value.");
+		}
+
+		if (!CanClientPostToTopicInternal(rmpClientContext, request.Topic))
+			throw new UnauthorizedAccessException("Not allowed to post to this topic.");
+	}
+
+	/// <summary>
+	/// Adds a posted item to its topic buffer, unless it requests a confirmation, and queues it
+	/// for each observer that it is routed to.
+	/// </summary>
+	/// <returns>The confirmations of the observers, empty if the item requests none.</returns>
+	/// <remarks>
+	/// Must be called while holding <see cref="pubSubLock"/> in the post state, so that an observer
+	/// that is added meanwhile does not receive the item both from the buffer and as a post.
+	/// </remarks>
+	private List<Task<RmpMessage>> DispatchPostItem(
+		PostItem item,
+		RmpMessage request,
+		RmpClientContext rmpClientContext,
+		CancellationToken timeoutCancelToken,
+		CancellationToken abortCancelToken)
+	{
+		var confirmationResponses = new List<Task<RmpMessage>>();
+		if (!item.Confirm && rmpClientContext.AddToTopicBuffer)
+		{
+			// Add item to local buffer.
+			// This must be done in the lock to prevent new observers after adding to the buffer
+			// 1. be initialised from the buffer, and
+			// 2. then be served as observers again below.
+			var topicBuffer = GetOrCreateTopicBuffer(item.Topic!, weak: false);
+			topicBuffer?.Add(item, rmpClientContext);
+		}
+
+		// Notify observer tasks (routing is asynchronous)
+		IEnumerable<RmpClientContext> observers;
+		lock (server.ServerClients)
+		{
+			observers = server.ServerClients.Values.Cast<RmpClientContext>().ToList();
+		}
+		observers = observers.Where(o => o.IsObserving(
+			item.Topic!,
+			auth => HasClientAuthorizationInternal(rmpClientContext, auth)));
+		if (!request.Self)
+			observers = observers.Where(o => o != rmpClientContext);
+		observers = observers.Where(o => CanClientObserveTopicInternal(o, item.Topic!));
+		if (!string.IsNullOrWhiteSpace(request.User))
+			observers = observers.Where(o => o.Identity?.Name == request.User);
+		if (request.Single)
+		{
+			observers = observers
+				.OrderByDescending(o => o.GetTopicPriorityAndTime(item.Topic!))
+				.Take(1);
+		}
+
+		int observerInstance = 1;
+		foreach (var observer in observers)
+		{
+			var itemExCopy = new PostItemEx(item);
+			if (observer != rmpClientContext)
+				itemExCopy.Self = false;
+			if (!request.Anonymous)
+				itemExCopy.User = rmpClientContext.Identity?.Name;
+			if (itemExCopy.Confirm)
+			{
+				itemExCopy.ConfirmationResponse = new TaskCompletionSource<RmpMessage>();
+				confirmationResponses.Add(itemExCopy.ConfirmationResponse.Task);
+				itemExCopy.TimeoutCancellationToken = timeoutCancelToken;
+				itemExCopy.AbortCancellationToken = abortCancelToken;
+				itemExCopy.Progress = new DelegateProgress<RmpMessage>(message =>
+				{
+					if (rmpClientContext.Connection is NullConnection)
+					{
+						rmpClientContext.NullConnectionProgress?.Report(message);
+					}
+					else
+					{
+						server.SendWithoutResponse(message, rmpClientContext.Connection)
+							.Forget(logger);
+					}
+				});
+				itemExCopy.SenderPostId = request.Id;
+				itemExCopy.ObserverInstance = observerInstance++;
+			}
+			observer.PostQueue.Enqueue(itemExCopy);
+			// Wake up observer immediately because we can only enqueue a single item at a
+			// time and we don't know when more items might arrive
+			observer.NotifyObserversEvent.Set();
+		}
+		return confirmationResponses;
+	}
+
+	/// <summary>
+	/// Releases the timeout and abort of a confirmed post once all its observers have answered.
+	/// </summary>
+	/// <remarks>
+	/// The caller of the post may stop waiting before that. The observers still answer, and their
+	/// timeout and an abort must keep working until then: a disposed timeout never elapses.
+	/// </remarks>
+	private static async Task ReleasePostWhenConfirmed(
+		Task confirmations,
+		RmpMessage request,
+		RmpClientContext rmpClientContext,
+		CancellationTokenSource? timeoutCts,
+		CancellationTokenSource? abortCts)
+	{
+		// WhenAny does not throw, the outcome of the confirmations does not matter here
+		await Task.WhenAny(confirmations).ConfigureAwait(false);
+		ReleasePost(request, rmpClientContext, timeoutCts, abortCts);
+	}
+
+	/// <summary>
+	/// Releases the timeout and abort of a post.
+	/// </summary>
+	private static void ReleasePost(
+		RmpMessage request,
+		RmpClientContext rmpClientContext,
+		CancellationTokenSource? timeoutCts,
+		CancellationTokenSource? abortCts)
+	{
+		timeoutCts?.Dispose();
+		abortCts?.Dispose();
+		if (request.Id != null && abortCts != null)
+			rmpClientContext.PostAbortCtsById.TryRemove((long)request.Id, out _);
 	}
 
 	/// <summary>
@@ -952,6 +1046,9 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="addToTopicBuffer">Specifies whether the data shall be added to the topic
 	///   buffer. Set this to false when the item was originally created by a topic buffer data
 	///   store and should only be published, not stored again.</param>
+	/// <param name="cancellationToken">When cancelled, the response will no longer be awaited, and
+	///   the returned Task is cancelled. The observers are not aborted and their answers are
+	///   discarded.</param>
 	/// <returns>The response message with result data.</returns>
 #pragma warning disable CA1068   // CancellationToken parameters must come last
 	public async Task<RmpMessage?> Post(
@@ -967,7 +1064,8 @@ public class RmpRouter : IAsyncDisposable
 		CancellationToken abortCancellationToken = default,
 		string? connectionAddress = null,
 		IIdentity? identity = null,
-		bool addToTopicBuffer = true)
+		bool addToTopicBuffer = true,
+		CancellationToken cancellationToken = default)
 #pragma warning restore CA1068   // CancellationToken parameters must come last
 	{
 		// Prepare data to simulate incoming request message
@@ -989,6 +1087,7 @@ public class RmpRouter : IAsyncDisposable
 		{
 			Identity = identity,
 			NullConnectionProgress = progress,
+			NullConnectionCancellationToken = cancellationToken,
 			AddToTopicBuffer = addToTopicBuffer
 		};
 

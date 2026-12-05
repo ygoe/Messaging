@@ -24,10 +24,46 @@ public sealed class RmpRouterShouldFailTo
 		await using var router = new RmpRouterShould.AuthorizingRouter();
 
 		var ex = await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(
-			() => router.Post("readonly.1", data: 1));
+			() => router.Post(
+				"readonly.1",
+				data: 1,
+				cancellationToken: TestContext.CancellationToken));
 
 		Assert.AreEqual("Not allowed to post to this topic.", ex.Message);
 		Assert.IsEmpty(router.GetTopicItems("readonly.1", null, null, 10, 0));
+	}
+
+	/// <summary>
+	/// Checks that the wait of a confirmed post ends with a cancellation when its token is
+	/// cancelled before an observer has answered.
+	/// </summary>
+	[TestMethod]
+	public async Task ConfirmPostWhenWaitIsCancelled()
+	{
+		await using var router = new RmpRouter();
+		var handlerEntered = new TaskCompletionSource(
+			TaskCreationOptions.RunContinuationsAsynchronously);
+		await router.GetClient().Observe(
+			"test.1",
+			handler: async context =>
+			{
+				handlerEntered.TrySetResult();
+				await Task.Delay(WaitLimit, context.CancellationToken);
+				return null;
+			},
+			cancellationToken: TestContext.CancellationToken);
+		using var postCts = CancellationTokenSource.CreateLinkedTokenSource(
+			TestContext.CancellationToken);
+		var post = router.Post(
+			"test.1",
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(30),
+			cancellationToken: postCts.Token);
+		await handlerEntered.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		postCts.Cancel();
+
+		await Assert.ThrowsAsync<OperationCanceledException>(() => post.WaitAsync(WaitLimit));
 	}
 
 	/// <summary>

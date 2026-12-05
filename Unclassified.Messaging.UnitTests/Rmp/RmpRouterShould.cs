@@ -33,7 +33,7 @@ public sealed partial class RmpRouterShould
 		var router = new TopicBufferReadingRouter();
 		await router.DisposeAsync();
 
-		await router.Post("test.1", data: 1);
+		await router.Post("test.1", data: 1, cancellationToken: TestContext.CancellationToken);
 
 		Assert.IsFalse(router.HasTopicBuffer("test.1"));
 	}
@@ -49,7 +49,7 @@ public sealed partial class RmpRouterShould
 		var router = new DisposalTrackingRouter(isPostingOnDispose: true);
 		for (int i = 0; i < topicCount; i++)
 		{
-			await router.Post($"test.{i}");
+			await router.Post($"test.{i}", cancellationToken: TestContext.CancellationToken);
 		}
 
 		await router.DisposeAsync();
@@ -65,8 +65,8 @@ public sealed partial class RmpRouterShould
 	public async Task DisposeEachTopicBufferOnceWhenDisposedTwice()
 	{
 		var router = new DisposalTrackingRouter(isPostingOnDispose: false);
-		await router.Post("test.1");
-		await router.Post("test.2");
+		await router.Post("test.1", cancellationToken: TestContext.CancellationToken);
+		await router.Post("test.2", cancellationToken: TestContext.CancellationToken);
 
 		await router.DisposeAsync();
 		await router.DisposeAsync();
@@ -266,7 +266,10 @@ public sealed partial class RmpRouterShould
 				return null;
 			},
 			cancellationToken: TestContext.CancellationToken);
-		var post = router.Post("test.1", confirm: true);
+		var post = router.Post(
+			"test.1",
+			confirm: true,
+			cancellationToken: TestContext.CancellationToken);
 		await handlerEntered.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		await router.DisposeAsync();
