@@ -11,6 +11,8 @@
 }(this, function (root, WebSocket) {
 	"use strict";
 
+	// Creates a client for the Routed Messaging Protocol (RMP) that connects to a router over a
+	// WebSocket. Call connect() to establish the connection.
 	function RmpClient() {
 		// ========== Request action definitions ==========
 
@@ -1684,7 +1686,13 @@
 		}
 	}
 
+	// An error that the remote side reported in an error response. A handler that throws it answers
+	// the request with its error code and message.
 	class RemoteError extends Error {
+		// Creates an error with an RMP error code and message.
+		//
+		// error (string): The error code, e.g. "invalidData" or "notFound".
+		// errorMessage (string): The error message. Optional.
 		constructor(error, errorMessage) {
 			super(`[${error}] ${errorMessage ?? ""}`.trimEnd());
 			this.error = error;
