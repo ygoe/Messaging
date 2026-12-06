@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Rmp;
-using static Unclassified.Messaging.UnitTests.TestSupport.LoopbackTcp;
 using static Unclassified.Messaging.UnitTests.TestSupport.TestTiming;
 
 namespace Unclassified.Messaging.UnitTests.Rmp;
@@ -123,7 +122,7 @@ public sealed partial class RmpClientShould
 			"test.1",
 			handler: _ => throw (isRemoteException ?
 				new RemoteException(RemoteError.NotFound, "Nothing here.") :
-				(Exception)new InvalidOperationException("Broken.")),
+				new InvalidOperationException("Broken.")),
 			cancellationToken: TestContext.CancellationToken);
 
 		var response = await PostConfirmed(client, "test.1");
@@ -184,7 +183,7 @@ public sealed partial class RmpClientShould
 			{
 				context.Progress.Report(50);
 				// The poster takes progress only until the response, so it must not overtake it
-				await progress.Reported.WaitAsync(WaitLimit);
+				await progress.Reported.WaitAsync(WaitLimit, TestContext.CancellationToken);
 				return null;
 			},
 			cancellationToken: TestContext.CancellationToken);

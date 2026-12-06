@@ -22,9 +22,9 @@ public sealed class MultiStateLockShould
 	public async Task LetInUsersOfSameState()
 	{
 		using var multiStateLock = new MultiStateLock();
-		await multiStateLock.WaitAsync(1);
+		await multiStateLock.WaitAsync(1, TestContext.CancellationToken);
 
-		var secondEnter = multiStateLock.WaitAsync(1);
+		var secondEnter = multiStateLock.WaitAsync(1, TestContext.CancellationToken);
 
 		await secondEnter.WaitAsync(WaitLimit, TestContext.CancellationToken);
 	}
@@ -36,9 +36,9 @@ public sealed class MultiStateLockShould
 	public async Task LetInOtherStateWhenLastUserHasLeft()
 	{
 		using var multiStateLock = new MultiStateLock();
-		await multiStateLock.WaitAsync(1);
-		await multiStateLock.WaitAsync(1);
-		var otherEnter = multiStateLock.WaitAsync(2);
+		await multiStateLock.WaitAsync(1, TestContext.CancellationToken);
+		await multiStateLock.WaitAsync(1, TestContext.CancellationToken);
+		var otherEnter = multiStateLock.WaitAsync(2, TestContext.CancellationToken);
 
 		await multiStateLock.LeaveAsync();
 		bool isEnteredBeforeLastLeave = otherEnter.IsCompleted;
@@ -55,10 +55,10 @@ public sealed class MultiStateLockShould
 	public async Task HoldBackCurrentStateWhileHigherStateWaits()
 	{
 		using var multiStateLock = new MultiStateLock();
-		await multiStateLock.WaitAsync(1);
-		var higherEnter = multiStateLock.WaitAsync(2);
+		await multiStateLock.WaitAsync(1, TestContext.CancellationToken);
+		var higherEnter = multiStateLock.WaitAsync(2, TestContext.CancellationToken);
 
-		var currentEnter = multiStateLock.WaitAsync(1);
+		var currentEnter = multiStateLock.WaitAsync(1, TestContext.CancellationToken);
 		bool isCurrentEnteredBeforeLeave = currentEnter.IsCompleted;
 		await multiStateLock.LeaveAsync();
 		await higherEnter.WaitAsync(WaitLimit, TestContext.CancellationToken);
@@ -75,9 +75,9 @@ public sealed class MultiStateLockShould
 	public async Task SwitchToHighestWaitingStateFirst()
 	{
 		using var multiStateLock = new MultiStateLock();
-		await multiStateLock.WaitAsync(3);
-		var lowEnter = multiStateLock.WaitAsync(1);
-		var highEnter = multiStateLock.WaitAsync(2);
+		await multiStateLock.WaitAsync(3, TestContext.CancellationToken);
+		var lowEnter = multiStateLock.WaitAsync(1, TestContext.CancellationToken);
+		var highEnter = multiStateLock.WaitAsync(2, TestContext.CancellationToken);
 
 		await multiStateLock.LeaveAsync();
 		await highEnter.WaitAsync(WaitLimit, TestContext.CancellationToken);

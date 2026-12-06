@@ -4,7 +4,7 @@
 
 A JSON-RPC 2.0 client and server over TCP for .NET, built on the transport core `Unclassified.Messaging`.
 
-This library is at an early stage: the client can call methods on a server, but the server has no API yet to provide methods, and it answers every request with a "method not found" error (code -32601).
+This library is at an early stage: the client can call methods on a server, but the server has no API yet to provide methods, and it answers every request with a "method not found" error (code -32601). It is also not covered by unit tests yet.
 
 ## Installation
 
