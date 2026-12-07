@@ -95,7 +95,7 @@ A topic is a name like `sensors.temperature`; the router does not interpret its 
 - **self:** The sender also receives the item if it observes the topic.
 - **single:** Only one observer receives the item (see priority above).
 - **user:** Only observers of that user name receive the item. With `anonymous`, the router does not forward the sender's user name.
-- **confirm:** The response contains the result of each observer handler in `Data`, as an array of objects with `data`, or `error` and `errorMessage`. `timeout` limits the time to wait for the observers; an observer that has not answered in time gets an error entry.
+- **confirm:** The response contains the result of each observer handler in `Data`, as an array of objects with `data`, or `error` and `errorMessage`. `timeout` limits the time to wait for the observers; an observer that has not answered in time gets an error entry. The protocol sends the timeout in whole seconds, so `RmpClient.Post` and `RmpRouter.Post` round it up (500 ms becomes 1 s) and reject a timeout that is zero, negative or longer than 2147483 seconds with an `ArgumentOutOfRangeException`.
 - **progress and abort:** A handler reports progress through `PostContext.Progress`, which the caller receives through its `progress` parameter. Cancelling the caller's `abortCancellationToken` cancels `PostContext.CancellationToken` in the handlers, which then send their final response.
 - **cancellationToken:** Cancelling it ends the caller's wait for the response with an `OperationCanceledException`. Unlike an abort, it does not affect the observers: they still receive the item, and their answers are discarded.
 

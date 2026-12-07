@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Unclassified.Messaging.Abstractions;
+using Unclassified.Messaging.Infrastructure;
 using Unclassified.Messaging.Rmp;
 using static Unclassified.Messaging.UnitTests.TestSupport.TestTiming;
 
@@ -251,6 +252,29 @@ public sealed partial class RmpClientShould
 	}
 
 	/// <summary>
+	/// Checks that the timeout of a confirmed post is sent rounded up to whole seconds.
+	/// </summary>
+	[TestMethod]
+	[DataRow(500, 1)]
+	[DataRow(1900, 2)]
+	[DataRow(2000, 2)]
+	public async Task SendTimeoutRoundedUpToWholeSeconds(
+		long timeoutMilliseconds,
+		int expectedSeconds)
+	{
+		await using var router = new TimeoutRecordingRouter();
+		var client = router.GetClient();
+
+		await client.Post(
+			"test.1",
+			confirm: true,
+			timeout: TimeSpan.FromMilliseconds(timeoutMilliseconds),
+			cancellationToken: TestContext.CancellationToken);
+
+		Assert.AreEqual(expectedSeconds, router.ReceivedTimeout);
+	}
+
+	/// <summary>
 	/// Sends a post to the client itself that requests a confirmation, so that the handlers have
 	/// run when it returns.
 	/// </summary>
@@ -275,4 +299,21 @@ public sealed partial class RmpClientShould
 				receivedBy.Enqueue(name);
 			return Task.FromResult<JsonNode?>(null);
 		};
+
+	/// <summary>
+	/// A router that records the timeout of the last post request it received.
+	/// </summary>
+	private sealed class TimeoutRecordingRouter : RmpRouter
+	{
+		/// <summary>
+		/// Gets the timeout of the last post request, in seconds.
+		/// </summary>
+		public int? ReceivedTimeout { get; private set; }
+
+		protected override Task<RmpMessage?> OnPost(RmpMessage request, ClientContext clientContext)
+		{
+			ReceivedTimeout = request.Timeout;
+			return base.OnPost(request, clientContext);
+		}
+	}
 }

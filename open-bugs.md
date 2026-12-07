@@ -21,36 +21,6 @@ How to work on an entry:
   notes; apply it without asking again. Where the decision and the notes differ, the decision
   applies.
 
-## 3: Confirmation timeouts below one second are rejected, fractions are cut off
-
-- **Area:** `RmpClient.Post` (RmpClient.cs:658), `RmpRouter.Post` (RmpRouter.cs:1083), `RmpRouter.ValidatePostRequest`, `RmpMessage.Timeout`
-- **Severity:** Medium: an API that takes a `TimeSpan` silently changes it.
-
-Both methods send `(int?)timeout?.TotalSeconds`. A timeout of 500 ms becomes 0, which the router
-rejects with "Confirmation timeout must be a positive number."; 1.9 s becomes 1 s.
-
-Expected: the timeout is honoured as given, or a value the protocol cannot express is rejected
-with a clear message by the client. Actual: sub-second timeouts fail with a misleading router error,
-other values are truncated.
-
-Notes for the fix: the protocol field `timeout` is in whole seconds (README, RMPv2-TODO.txt). Either
-round up to whole seconds on the client side, or change the protocol to milliseconds or fractional
-seconds in all implementations at once. The range check in `ValidatePostRequest` depends on the
-unit.
-
-Missing tests, left out until the unit is decided: `RmpRouterShouldFailTo` has no rows for a
-timeout of 0, a negative timeout and one above the maximum (`ValidatePostRequest`), and
-`RmpClientShouldFailTo` none for a sub-second timeout.
-
-**Decision:** the protocol stays in whole seconds. `RmpClient.Post` and `RmpRouter.Post` round a
-`TimeSpan` up to whole seconds (500 ms becomes 1 s, 1.9 s becomes 2 s) and throw
-`ArgumentOutOfRangeException` for a zero or negative timeout and one beyond what the router
-accepts, before anything is sent. Document the rounding in the `<param>` of both methods and in the
-README. `rmp-client.js` already takes seconds; leave it. Add the missing tests listed above: the
-router rows for 0, negative and too large in `RmpRouterShouldFailTo` (sent as raw requests, since
-the clients now reject them), the client rows in `RmpClientShouldFailTo`, and a test in
-`RmpClientShould` that a sub-second timeout is sent as 1.
-
 ## 4: An observation whose restore fails is lost for good
 
 - **Area:** `RmpClient.RestoreObservations` (RmpClient.cs:758-787), `RmpClient.Observe`

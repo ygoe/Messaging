@@ -845,7 +845,7 @@ public class RmpRouter : IAsyncDisposable
 		{
 			if (request.Timeout <= 0)
 				throw new ArgumentException("Confirmation timeout must be a positive number.");
-			if ((long)request.Timeout * 1000 > int.MaxValue)
+			if (request.Timeout > RmpMessage.MaxTimeoutSeconds)
 				throw new ArgumentException("Confirmation timeout exceeds maximum value.");
 		}
 
@@ -1041,11 +1041,12 @@ public class RmpRouter : IAsyncDisposable
 	///   forwarding the data to an observer.</param>
 	/// <param name="confirm">Specifies whether the sender requests a confirmation from each
 	///   observer.</param>
-	/// <param name="timeout">The maximum time, in seconds, to wait for a confirmation by an
-	///   observer. If elapsed without a received response from an observer, the response from the
-	///   observer will not be awaited anymore and this post request will return. There will be an
-	///   error response for each timed out observer. The other responses received from observers
-	///   in time are also provided.</param>
+	/// <param name="timeout">The maximum time to wait for a confirmation by an observer, rounded up
+	///   to whole seconds. It must be positive and at most 2147483 seconds (about 24.8 days). If
+	///   elapsed without a received response from an observer, the response from the observer will
+	///   not be awaited anymore and this post request will return. There will be an error response
+	///   for each timed out observer. The other responses received from observers in time are also
+	///   provided.</param>
 	/// <param name="progress">A progress handler that will be called for each progress message sent
 	///   by a called observer. If unset, incoming progress messages will be ignored.</param>
 	/// <param name="abortCancellationToken">When cancelled, an abort request will be sent to the
@@ -1094,7 +1095,7 @@ public class RmpRouter : IAsyncDisposable
 			User = user,
 			Anonymous = anonymous,
 			Confirm = confirm,
-			Timeout = (int?)timeout?.TotalSeconds
+			Timeout = RmpMessage.SerializeTimeout(timeout, nameof(timeout))
 		};
 		var connection = new NullConnection(connectionAddress);
 		var clientContext = new RmpClientContext(connection, server)

@@ -120,6 +120,26 @@ public sealed class RmpClientShouldFailTo
 	}
 
 	/// <summary>
+	/// Checks that a confirmed post with a timeout that is zero, negative or longer than the router
+	/// accepts once rounded up to whole seconds is rejected before it is sent.
+	/// </summary>
+	[TestMethod]
+	[DataRow(0L)]
+	[DataRow(-500L)]
+	[DataRow(2_147_483_001L)]
+	public async Task PostWithTimeoutOutOfRange(long timeoutMilliseconds)
+	{
+		await using var client = new RmpClient();
+
+		await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(
+			() => client.Post(
+				"test.1",
+				confirm: true,
+				timeout: TimeSpan.FromMilliseconds(timeoutMilliseconds),
+				cancellationToken: TestContext.CancellationToken));
+	}
+
+	/// <summary>
 	/// Checks that a watchdog interval below 0 or above 20 days is rejected.
 	/// </summary>
 	[TestMethod]

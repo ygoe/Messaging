@@ -472,4 +472,37 @@ public class RmpMessage : IMessage
 	}
 
 	#endregion DateTime serialization
+
+	#region Timeout serialization
+
+	/// <summary>
+	/// The largest confirmation timeout, in seconds, that the router accepts.
+	/// </summary>
+	/// <remarks>
+	/// The router waits with a timer that takes the time in milliseconds as <see cref="int"/>.
+	/// </remarks>
+	internal const int MaxTimeoutSeconds = int.MaxValue / 1000;
+
+	/// <summary>
+	/// Converts a confirmation timeout to the whole seconds of the <see cref="Timeout"/> property,
+	/// rounded up.
+	/// </summary>
+	/// <param name="timeout">The timeout to convert.</param>
+	/// <param name="paramName">The parameter name to report if the timeout is out of range.</param>
+	/// <returns>The timeout in whole seconds, or null if <paramref name="timeout"/> is null.</returns>
+	/// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is zero or negative,
+	///   or longer than <see cref="MaxTimeoutSeconds"/>.</exception>
+	internal static int? SerializeTimeout(TimeSpan? timeout, string paramName)
+	{
+		if (timeout == null)
+			return null;
+		long ticks = timeout.Value.Ticks;
+		if (ticks <= 0)
+			throw new ArgumentOutOfRangeException(paramName, "The timeout must be positive.");
+		if (ticks > MaxTimeoutSeconds * TimeSpan.TicksPerSecond)
+			throw new ArgumentOutOfRangeException(paramName, "The timeout is too long.");
+		return (int)((ticks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond);
+	}
+
+	#endregion Timeout serialization
 }

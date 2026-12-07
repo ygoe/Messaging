@@ -85,6 +85,61 @@ public sealed class RmpRouterShouldFailTo
 	}
 
 	/// <summary>
+	/// Checks that a confirmed post request with a timeout of 0, a negative timeout or one above
+	/// the maximum is rejected.
+	/// </summary>
+	/// <remarks>
+	/// <see cref="RmpClient.Post"/> checks the timeout itself, so the request is sent over a raw
+	/// connection.
+	/// </remarks>
+	[TestMethod]
+	[DataRow(0, "Confirmation timeout must be a positive number.")]
+	[DataRow(-1, "Confirmation timeout must be a positive number.")]
+	[DataRow(int.MaxValue / 1000 + 1, "Confirmation timeout exceeds maximum value.")]
+	public async Task ConfirmPostWithInvalidTimeout(int timeoutSeconds, string expectedMessage)
+	{
+		await using var router = new RmpRouter();
+		int port = StartLoopbackServer(router);
+		using var connection = await RawRmpConnection.Connect(port, TestContext.CancellationToken);
+		var request = new JsonObject
+		{
+			["id"] = 1,
+			["action"] = RmpMessage.Actions.Post,
+			["topic"] = "test.1",
+			["confirm"] = true,
+			["timeout"] = timeoutSeconds
+		};
+
+		await connection.Send(request, TestContext.CancellationToken);
+		var response = await connection
+			.Receive(TestContext.CancellationToken)
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.AreEqual("invalidData", (string?)response!["error"]);
+		Assert.EndsWith(expectedMessage, (string?)response["errorMessage"]);
+	}
+
+	/// <summary>
+	/// Checks that a confirmed post with a timeout that is zero, negative or longer than the router
+	/// accepts once rounded up to whole seconds is rejected.
+	/// </summary>
+	[TestMethod]
+	[DataRow(0L)]
+	[DataRow(-500L)]
+	[DataRow(2_147_483_001L)]
+	public async Task PostWithTimeoutOutOfRange(long timeoutMilliseconds)
+	{
+		await using var router = new RmpRouter();
+
+		await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(
+			() => router.Post(
+				"test.1",
+				confirm: true,
+				timeout: TimeSpan.FromMilliseconds(timeoutMilliseconds),
+				cancellationToken: TestContext.CancellationToken));
+	}
+
+	/// <summary>
 	/// Checks that the internal client cannot be got once the router is disposed, whether or not
 	/// it was created before.
 	/// </summary>
