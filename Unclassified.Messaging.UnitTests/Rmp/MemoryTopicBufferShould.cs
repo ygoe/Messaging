@@ -8,7 +8,8 @@ namespace Unclassified.Messaging.UnitTests.Rmp;
 /// </summary>
 /// <remarks>
 /// The items of a buffer have distinct times, given in minutes after a base time, and their data
-/// is that minute, so that a selection reads as a list of minutes.
+/// is that minute, so that a selection reads as a list of minutes. An item that replaces another
+/// one has the minute plus 100 as its data.
 /// </remarks>
 [TestClass]
 public sealed class MemoryTopicBufferShould
@@ -150,6 +151,38 @@ public sealed class MemoryTopicBufferShould
 	}
 
 	/// <summary>
+	/// Checks that an item with the time of an existing item replaces that item, whether it is the
+	/// newest, an older or the oldest one.
+	/// </summary>
+	[TestMethod]
+	[DataRow(6, "2, 4, 106")]
+	[DataRow(4, "2, 104, 6")]
+	[DataRow(2, "102, 4, 6")]
+	public void ReplaceItemOfSameTime(int minute, string expected)
+	{
+		using var buffer = CreateBuffer(2, 4, 6);
+
+		AddReplacement(buffer, minute);
+
+		Assert.AreEqual(expected, FormatMinutes(buffer.GetItems(null, null, 10, 0, null)));
+	}
+
+	/// <summary>
+	/// Checks that a query includes the replaced items at its start and end time, each only once.
+	/// </summary>
+	[TestMethod]
+	public void SelectReplacedItemsAtStartAndEndTime()
+	{
+		using var buffer = CreateBuffer(2, 4, 6);
+		AddReplacement(buffer, 2);
+		AddReplacement(buffer, 6);
+
+		var items = buffer.GetItems(GetTime(2), GetTime(6), 0, 0, null);
+
+		Assert.AreEqual("102, 4, 106", FormatMinutes(items));
+	}
+
+	/// <summary>
 	/// Checks that the buffer keeps only the newest items within its limit, whether the limit is
 	/// set before or after the items are added.
 	/// </summary>
@@ -189,6 +222,16 @@ public sealed class MemoryTopicBufferShould
 			var item = new PostItem { Time = GetTime(minute), Topic = "test.1", Data = minute };
 			buffer.Add(item, null);
 		}
+	}
+
+	/// <summary>
+	/// Adds an item at the minute whose data is the minute plus 100, to tell it from the item that
+	/// it replaces.
+	/// </summary>
+	private static void AddReplacement(MemoryTopicBuffer buffer, int minute)
+	{
+		var item = new PostItem { Time = GetTime(minute), Topic = "test.1", Data = minute + 100 };
+		buffer.Add(item, null);
 	}
 
 	internal static DateTime GetTime(int minute) => baseTimeUtc.AddMinutes(minute);

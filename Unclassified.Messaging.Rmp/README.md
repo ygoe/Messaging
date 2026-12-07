@@ -101,7 +101,7 @@ A topic is a name like `sensors.temperature`; the router does not interpret its 
 
 ### Topic buffers
 
-Each topic has an `ITopicBuffer` that keeps its post items for observers that request history. The default `MemoryTopicBuffer` keeps all items in memory, without a limit. Override `RmpRouter.CreateTopicBuffer` to set `MemoryTopicBuffer.Limit`, or to provide a buffer that stores the items elsewhere.
+Each topic has an `ITopicBuffer` that keeps its post items for observers that request history. The default `MemoryTopicBuffer` keeps all items in memory, without a limit. It keeps one item per time: an item with the time of an existing item replaces that item. Override `RmpRouter.CreateTopicBuffer` to set `MemoryTopicBuffer.Limit`, or to provide a buffer that stores the items elsewhere.
 
 ## Router
 

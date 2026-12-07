@@ -98,35 +98,6 @@ race forces the order or states what it relies on.
 writers; the handler is looked up under the lock and called outside of it. If no test can force the
 order without a library hook, the fix goes without a race test, and the commit message says why.
 
-## 8: MemoryTopicBuffer handles items with the same time inconsistently
-
-- **Area:** `MemoryTopicBuffer.Add` and `FindTimeInsertIndex` (MemoryTopicBuffer.cs:50-82, 141-169)
-- **Severity:** Medium: lost items and incomplete history.
-
-- `Add` appends an item whose time equals the newest item's time, but further back an item with
-  an equal time overwrites the existing one, so data is lost depending on the order of arrival.
-- With such duplicates, `FindTimeInsertIndex` returns whichever duplicate the binary search hits.
-  Items at the times [t1, t1, t2] and `GetItems(startTime: t1)` return only the second t1 item and
-  the t2 item.
-
-Equal times are realistic: times are transferred in milliseconds (`RmpMessage.SerializeDateTime`),
-and clients can set the time explicitly.
-
-Expected: all items are kept, and a start or end time includes all items at that time. Actual: see
-above.
-
-Notes for the fix: decide whether equal times may coexist (probably yes) and use a lower-bound and
-upper-bound search. `MemoryTopicBufferShould` has the query tests to extend.
-
-**Decision:** the time is the key of an item in a `MemoryTopicBuffer`: equal times do not coexist.
-`Add` replaces the existing item of the same time wherever it is, including the newest item
-(today an equal time to the newest is appended). Since times are then unique, the binary search
-finds the only item of a time, and a start or end time includes it. Document the key semantics in
-the class summary or `Add` (and in `ITopicBuffer.Add` if it states the contract). Tests in
-`MemoryTopicBufferShould`: an item with the newest item's time replaces it, an item with an older
-existing time replaces that one, and `GetItems` with a start and an end time equal to item times
-includes those items.
-
 ## 10: Topic buffers for registered topics are created but never registered or disposed
 
 - **Area:** `RmpRouter.InitializeObserver` (RmpRouter.cs:1162-1205)

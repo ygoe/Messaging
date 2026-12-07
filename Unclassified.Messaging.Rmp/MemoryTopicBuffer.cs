@@ -47,6 +47,11 @@ public class MemoryTopicBuffer : ITopicBuffer
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The time is the key of an item: an item with the time of an existing item replaces that item.
+	/// Since the times are unique, a start or end time of <see cref="GetItems"/> includes the one
+	/// item at that time.
+	/// </remarks>
 	public void Add(PostItem item, ClientContext? clientContext)
 	{
 		if (item.Time == null)
@@ -58,7 +63,7 @@ public class MemoryTopicBuffer : ITopicBuffer
 		lock (items)
 		{
 			if (items.Count == 0 ||
-				item.Time >= items.Last().Time)
+				item.Time > items[^1].Time)
 			{
 				// Append newest item
 				items.Add(item);
