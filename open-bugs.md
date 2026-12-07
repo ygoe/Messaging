@@ -350,25 +350,6 @@ limit is set) is not already rejected, the connection is closed as soon as the p
 without waiting for the content, the same way as for any other message over the limit; a negative
 length is a parse error.
 
-## 17: GetClient after disposal returns a disposed or never-connecting client
-
-- **Area:** `RmpRouter.GetClient` (RmpRouter.cs:118-134), `RmpRouter.DisposeAsyncCore`
-- **Severity:** Low, the intended behaviour is unclear.
-
-After `DisposeAsync`, `GetClient` returns the disposed internal client if one was created before,
-because `loopClient` is not reset. If none was created, it creates a new client whose loopback
-connection the stopped server closes at once, and the client keeps trying to reconnect without
-success until it is disposed.
-
-Expected: probably an `ObjectDisposedException`. Actual: see above.
-
-Notes for the fix: decide the intended behaviour first, then add a test in `RmpRouterShould` or
-`RmpRouterShouldFailTo`.
-
-**Decision:** `GetClient` throws `ObjectDisposedException` once `DisposeAsync` has started, whether
-or not an internal client was created before; add `<exception>` to its doc comment. Tests in
-`RmpRouterShouldFailTo` for both cases (`GetClientWhenDisposed` with a row for an earlier client).
-
 ## 18: A test of the observer loop can pass although the loop logs an error
 
 - **Area:** `RmpRouterShould.EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost`, `RmpRouter.NotifyObserver`

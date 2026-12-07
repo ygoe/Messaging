@@ -85,6 +85,23 @@ public sealed class RmpRouterShouldFailTo
 	}
 
 	/// <summary>
+	/// Checks that the internal client cannot be got once the router is disposed, whether or not
+	/// it was created before.
+	/// </summary>
+	[TestMethod]
+	[DataRow(false)]
+	[DataRow(true)]
+	public async Task GetClientWhenDisposed(bool hasEarlierClient)
+	{
+		var router = new RmpRouter();
+		if (hasEarlierClient)
+			router.GetClient();
+		await router.DisposeAsync();
+
+		Assert.ThrowsExactly<ObjectDisposedException>(() => router.GetClient());
+	}
+
+	/// <summary>
 	/// Checks that an exclusive observation of a pattern is rejected.
 	/// </summary>
 	[TestMethod]

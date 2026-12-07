@@ -109,16 +109,25 @@ public class RmpRouter : IAsyncDisposable
 	private Task? loopClientConnectionTask;
 
 	/// <summary>
+	/// Indicates whether <see cref="DisposeAsync"/> has started, so that no internal client is
+	/// returned any more. Protected by locking <see cref="loopClientLock"/>.
+	/// </summary>
+	private bool isDisposing;
+
+	/// <summary>
 	/// Gets the internal client instance that is connected to this router. This client has the same
 	/// capabilities as any other client but connects directly to the router without external
 	/// communication. If the internal client has not been created yet, it will be created first.
 	/// </summary>
 	/// <param name="logger">A separate logger for the client. If unset, the router's logger is used.</param>
 	/// <returns>The router's internal client instance.</returns>
+	/// <exception cref="ObjectDisposedException">The router is being disposed or was
+	///   disposed.</exception>
 	public RmpClient GetClient(ILogger? logger = null)
 	{
 		lock (loopClientLock)
 		{
+			ObjectDisposedException.ThrowIf(isDisposing, this);
 			if (loopClient == null)
 			{
 				loopClient = new RmpClient(logger: logger ?? this.logger);
@@ -190,6 +199,10 @@ public class RmpRouter : IAsyncDisposable
 	/// </summary>
 	public async ValueTask DisposeAsync()
 	{
+		lock (loopClientLock)
+		{
+			isDisposing = true;
+		}
 		await DisposeAsyncCore().ConfigureAwait(false);
 		//pubSubLock.Dispose();   // Apparently this lock is needed a bit longer...
 
