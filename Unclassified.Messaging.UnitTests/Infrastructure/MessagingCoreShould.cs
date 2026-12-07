@@ -36,8 +36,9 @@ public sealed partial class MessagingCoreShould
 	/// <summary>
 	/// Creates the message serializer of the RMP messages.
 	/// </summary>
-	private static JsonMessageSerializer<RmpMessage> CreateJsonSerializer() =>
-		new(SourceGenerationContext.Default.RmpMessage, JsonMessageFraming.Plain);
+	private static JsonMessageSerializer<RmpMessage> CreateJsonSerializer(
+		JsonMessageFraming framing = JsonMessageFraming.Plain) =>
+		new(SourceGenerationContext.Default.RmpMessage, framing);
 
 	/// <summary>
 	/// The members that the scripted handshakes share.

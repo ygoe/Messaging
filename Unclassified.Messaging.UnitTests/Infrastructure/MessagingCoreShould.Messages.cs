@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Unclassified.Messaging.Implementations;
 using Unclassified.Messaging.Infrastructure;
 using Unclassified.Messaging.Rmp;
 using static Unclassified.Messaging.UnitTests.TestSupport.TestTiming;
@@ -40,6 +41,27 @@ public sealed partial class MessagingCoreShould
 	}
 
 	/// <summary>
+	/// Checks that a length prefix that announces a negative length is answered with a parse error
+	/// and closes the connection.
+	/// </summary>
+	[TestMethod]
+	public async Task AnswerNegativeMessageLengthWithParseError()
+	{
+		var connection = new TestConnection();
+		var core = CreateCore(
+			new RecordingSerializerFactory(null, CreateJsonSerializer(JsonMessageFraming.LengthPrefix)),
+			options: new MessagingOptions { SendBufferMaxSize = 0 });
+		var connectionTask = core.RunServerConnection(connection);
+
+		_ = connection.Deliver([0xff, 0xff, 0xff, 0xfe, (byte)'{', (byte)'}']);
+		string response = await connection.ReadSentText();
+		await connectionTask.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.AreEqual("parseError", (string?)JsonNode.Parse(response[4..])!["error"]);
+		Assert.IsTrue(connection.Closed.IsCompleted);
+	}
+
+	/// <summary>
 	/// Checks that the connection is closed after a message that cannot be parsed.
 	/// </summary>
 	[TestMethod]
@@ -76,6 +98,34 @@ public sealed partial class MessagingCoreShould
 		await Task.WhenAny(sendTask).WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		Assert.IsEmpty(clientContext.AwaitedResponses);
+		connection.Close();
+		await connectionTask.WaitAsync(WaitLimit, TestContext.CancellationToken);
+	}
+
+	/// <summary>
+	/// Checks that a length-prefixed message whose content arrives in two reads is received as one
+	/// message once it is complete.
+	/// </summary>
+	[TestMethod]
+	public async Task ReceiveLengthPrefixedMessageInParts()
+	{
+		var serializer = CreateJsonSerializer(JsonMessageFraming.LengthPrefix);
+		var connection = new TestConnection();
+		var core = CreateCore(
+			new RecordingSerializerFactory(null, serializer),
+			options: new MessagingOptions { SendBufferMaxSize = 0 });
+		var connectionTask = core.RunServerConnection(connection);
+		var request = new RmpMessage { Action = RmpMessage.Actions.Ping };
+		var responseTask = core.SendWithResponse(request, connection, TestContext.CancellationToken);
+		byte[] responseBytes = serializer.Serialize(new RmpMessage { Id = request.Id });
+
+		await Task.WhenAny(connectionTask, connection.Deliver(responseBytes[..6]))
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		_ = connection.Deliver(responseBytes[6..]);
+		var response = await responseTask.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.AreEqual(request.Id, response.Id);
+		Assert.IsFalse(connection.Closed.IsCompleted);
 		connection.Close();
 		await connectionTask.WaitAsync(WaitLimit, TestContext.CancellationToken);
 	}

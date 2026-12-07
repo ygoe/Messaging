@@ -38,6 +38,21 @@ public interface IMessageSerializer
 	public int GetMessageLength(IList<byte> bytes, ILogger? logger);
 
 	/// <summary>
+	/// Determines the length of the first message in the buffer as it is announced before the
+	/// message has arrived completely, e.g. by a length prefix.
+	/// </summary>
+	/// <remarks>
+	/// <see cref="Infrastructure.MessagingCore"/> closes the connection as soon as the announced
+	/// length exceeds <see cref="Infrastructure.MessagingOptions.MaxReceiveSize"/>, without waiting
+	/// for the content.
+	/// </remarks>
+	/// <param name="bytes">The receive buffer to scan.</param>
+	/// <returns>The number of bytes that belong to the first message, including any
+	///   serialization-specific framing. If the length is not known before the message is
+	///   complete, -1 is returned.</returns>
+	public int GetAnnouncedMessageLength(IList<byte> bytes) => -1;
+
+	/// <summary>
 	/// Logs the message that is sent or received.
 	/// </summary>
 	/// <param name="sending">true for sending, false for received handshake.</param>

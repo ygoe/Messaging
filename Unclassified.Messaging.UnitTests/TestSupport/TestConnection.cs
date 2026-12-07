@@ -41,15 +41,21 @@ internal sealed class TestConnection(string address = "test", bool bypassLimits 
 	/// Delivers data to the reader of the connection.
 	/// </summary>
 	/// <returns>A task that completes when the reader asks for more data after this data.</returns>
-	public Task Deliver(string text)
+	public Task Deliver(byte[] data)
 	{
 		var nextWaitingForData = new TaskCompletionSource(
 			TaskCreationOptions.RunContinuationsAsynchronously);
 		// Replaced before the data is written, so that the reader completes it only after the data
 		waitingForData = nextWaitingForData;
-		incoming.Writer.TryWrite(Encoding.UTF8.GetBytes(text));
+		incoming.Writer.TryWrite(data);
 		return nextWaitingForData.Task;
 	}
+
+	/// <summary>
+	/// Delivers text to the reader of the connection, encoded as UTF-8.
+	/// </summary>
+	/// <returns>A task that completes when the reader asks for more data after this text.</returns>
+	public Task Deliver(string text) => Deliver(Encoding.UTF8.GetBytes(text));
 
 	/// <summary>
 	/// Returns the sent data of each send call that has completed so far.

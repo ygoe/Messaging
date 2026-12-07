@@ -86,6 +86,35 @@ public sealed class JsonMessageSerializerShould
 	}
 
 	/// <summary>
+	/// Checks that no length is found while the content of a framed message is incomplete.
+	/// </summary>
+	[TestMethod]
+	public void FindNoEndOfIncompleteLengthPrefixedMessage()
+	{
+		var serializer = CreateSerializer(JsonMessageFraming.LengthPrefix);
+		byte[] bytes = serializer.Serialize(new RmpMessage { Topic = "test.1" });
+
+		int length = serializer.GetMessageLength(bytes[..^1], null);
+
+		Assert.AreEqual(-1, length);
+	}
+
+	/// <summary>
+	/// Checks that the length prefix announces the length of a framed message before its content
+	/// has arrived.
+	/// </summary>
+	[TestMethod]
+	public void AnnounceLengthOfIncompleteLengthPrefixedMessage()
+	{
+		var serializer = CreateSerializer(JsonMessageFraming.LengthPrefix);
+		byte[] bytes = serializer.Serialize(new RmpMessage { Topic = "test.1" });
+
+		int length = serializer.GetAnnouncedMessageLength(bytes[..4]);
+
+		Assert.AreEqual(bytes.Length, length);
+	}
+
+	/// <summary>
 	/// Checks that a serialized message is deserialized to the same content.
 	/// </summary>
 	[TestMethod]

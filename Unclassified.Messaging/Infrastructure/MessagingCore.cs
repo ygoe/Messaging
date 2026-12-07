@@ -653,7 +653,8 @@ public class MessagingCore
 			var buffer = new List<byte>();
 			const int bufferSize = 256;
 			byte[] data = new byte[bufferSize];
-			while (!error)
+			bool isReceiveSizeExceeded = false;
+			while (!error && !isReceiveSizeExceeded)
 			{
 				logger?.LogTrace("Reading from connection");
 				int len;
@@ -689,25 +690,12 @@ public class MessagingCore
 				//logger?.LogTrace("Current buffer: " + System.Text.Encoding.UTF8.GetString(buffer.ToArray()));
 				while (!error)
 				{
-					int length;
-					if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
-					{
-						length = clientContext.HandshakeSerializer.GetHandshakeLength(buffer);
-						//logger?.LogTrace($"Handshake length: {length}");
-					}
-					else
-					{
-						// The handshake can be marked complete while the handshake thread still
-						// sends its last message and has not set the serializer yet
-						clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
-							clientContext.HandshakeSerializer?.MessageSerializationType);
-						length = clientContext.MessageSerializer.GetMessageLength(buffer, logger);
-						//logger?.LogTrace($"Message length: {length}");
-					}
-
+					int length = GetReceivedLength(clientContext, buffer);
 					if (length <= 0)
 					{
-						// No complete message received. Do again and receive some more.
+						// No complete message received. Do again and receive some more, unless the
+						// announced length already exceeds the maximum size.
+						isReceiveSizeExceeded = IsAnnouncedReceiveSizeExceeded(clientContext, buffer);
 						break;
 					}
 
@@ -759,6 +747,40 @@ public class MessagingCore
 			OnConnectionClosed(clientContext);
 		}
 		return !error;
+	}
+
+	/// <summary>
+	/// Determines the length of the first complete handshake or message in the receive buffer.
+	/// </summary>
+	/// <param name="clientContext">The context of the connection.</param>
+	/// <param name="buffer">The received data that was not processed yet.</param>
+	/// <returns>The length of the first complete handshake or message, in bytes; otherwise,
+	///   -1.</returns>
+	private int GetReceivedLength(ClientContext clientContext, List<byte> buffer)
+	{
+		if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
+		{
+			return clientContext.HandshakeSerializer.GetHandshakeLength(buffer);
+		}
+
+		// The handshake can be marked complete while the handshake thread still sends its last
+		// message and has not set the serializer yet
+		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
+			clientContext.HandshakeSerializer?.MessageSerializationType);
+		return clientContext.MessageSerializer.GetMessageLength(buffer, logger);
+	}
+
+	/// <summary>
+	/// Determines whether the incomplete message in the receive buffer announces a length that
+	/// exceeds the maximum receive size.
+	/// </summary>
+	/// <param name="clientContext">The context of the connection.</param>
+	/// <param name="buffer">The received data that was not processed yet.</param>
+	private bool IsAnnouncedReceiveSizeExceeded(ClientContext clientContext, List<byte> buffer)
+	{
+		if (maxReceiveSize <= 0 || clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
+			return false;
+		return clientContext.MessageSerializer?.GetAnnouncedMessageLength(buffer) > maxReceiveSize;
 	}
 
 	private void OnConnectionOpened(ClientContext clientContext)

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -67,6 +68,8 @@ public class JsonMessageSerializer<TMessage> : IMessageSerializer
 			case JsonMessageFraming.Plain:
 				return JsonSerializer.Deserialize(bytes, jsonTypeInfo)!;
 			case JsonMessageFraming.LengthPrefix:
+				if (BinaryPrimitives.ReadInt32BigEndian(bytes) < 0)
+					throw new InvalidDataException("Negative message length.");
 				return JsonSerializer.Deserialize(bytes[4..], jsonTypeInfo)!;
 			default:
 				throw new InvalidOperationException("Unsupported protocol value: " + messageFraming);
@@ -81,17 +84,39 @@ public class JsonMessageSerializer<TMessage> : IMessageSerializer
 			case JsonMessageFraming.Plain:
 				return GetJsonLength(bytes, logger);
 			case JsonMessageFraming.LengthPrefix:
-				if (bytes.Count >= 4)
-				{
-					return 4 + (bytes[0] << 24 | bytes[1] << 16 | bytes[2] << 8 | bytes[3]);
-				}
-				else
-				{
+				long frameLength = GetFrameLength(bytes);
+				if (frameLength < 0)
 					return -1;
-				}
+				// A negative length is passed on as the prefix alone, which Deserialize rejects
+				if (frameLength == 0)
+					return 4;
+				return bytes.Count >= frameLength ? (int)frameLength : -1;
 			default:
 				throw new InvalidOperationException("Unsupported protocol value: " + messageFraming);
 		}
+	}
+
+	/// <inheritdoc/>
+	public int GetAnnouncedMessageLength(IList<byte> bytes)
+	{
+		if (messageFraming != JsonMessageFraming.LengthPrefix)
+			return -1;
+		long frameLength = GetFrameLength(bytes);
+		return frameLength <= 0 ? -1 : (int)Math.Min(frameLength, int.MaxValue);
+	}
+
+	/// <summary>
+	/// Reads the length prefix of the first message in the buffer.
+	/// </summary>
+	/// <param name="bytes">The received data.</param>
+	/// <returns>The length of the message including its prefix; 0 for a negative length; or -1 if
+	///   the prefix is incomplete.</returns>
+	private static long GetFrameLength(IList<byte> bytes)
+	{
+		if (bytes.Count < 4)
+			return -1;
+		int contentLength = bytes[0] << 24 | bytes[1] << 16 | bytes[2] << 8 | bytes[3];
+		return contentLength < 0 ? 0 : 4L + contentLength;
 	}
 
 	/// <summary>

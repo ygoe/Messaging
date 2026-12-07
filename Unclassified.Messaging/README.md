@@ -84,7 +84,7 @@ Every connection is wrapped in a `BufferedConnection` that collects messages to 
 
 ## JSON messages
 
-`JsonMessageSerializer<TMessage>` serializes a message class with its `JsonTypeInfo` from a System.Text.Json source generation context, so that it works with Native AOT. With `JsonMessageFraming.Plain`, messages are sent as JSON objects one after another, and the end of each message is found by inspecting the content. `JsonMessageFraming.LengthPrefix` sends a 32-bit length in network byte order before each message.
+`JsonMessageSerializer<TMessage>` serializes a message class with its `JsonTypeInfo` from a System.Text.Json source generation context, so that it works with Native AOT. With `JsonMessageFraming.Plain`, messages are sent as JSON objects one after another, and the end of each message is found by inspecting the content. `JsonMessageFraming.LengthPrefix` sends a 32-bit length in network byte order before each message. A received length prefix that announces more than `MaxReceiveSize` closes the connection without waiting for the content, and a negative length is a parse error.
 
 ## Options
 

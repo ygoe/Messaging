@@ -1,3 +1,4 @@
+using Unclassified.Messaging.Implementations;
 using Unclassified.Messaging.Infrastructure;
 using static Unclassified.Messaging.UnitTests.TestSupport.TestTiming;
 
@@ -75,6 +76,30 @@ public sealed partial class MessagingCoreShould
 		await connection.WaitingForData.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		var processed = connection.Deliver("{" + new string('1', length - 1));
+		await Task.WhenAny(connectionTask, processed).WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.AreEqual(isClosed, connection.Closed.IsCompleted);
+		connection.Close();
+		await connectionTask.WaitAsync(WaitLimit, TestContext.CancellationToken);
+	}
+
+	/// <summary>
+	/// Checks that the connection is closed as soon as a length prefix announces a message that
+	/// exceeds the maximum receive size, before its content has arrived.
+	/// </summary>
+	[TestMethod]
+	[DataRow(10, false)]
+	[DataRow(11, true)]
+	public async Task LimitAnnouncedMessageSize(int length, bool isClosed)
+	{
+		var core = CreateCore(
+			new RecordingSerializerFactory(null, CreateJsonSerializer(JsonMessageFraming.LengthPrefix)),
+			options: new MessagingOptions { MaxReceiveSize = 10, SendBufferMaxSize = 0 });
+		var connection = new TestConnection();
+		var connectionTask = core.RunServerConnection(connection);
+		await connection.WaitingForData.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		var processed = connection.Deliver([0, 0, 0, (byte)(length - 4)]);
 		await Task.WhenAny(connectionTask, processed).WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		Assert.AreEqual(isClosed, connection.Closed.IsCompleted);

@@ -327,29 +327,6 @@ message that cannot be parsed, like `CloseAfterWatchdogTimeout`. `BufferedConnec
 discarding unsent data for abrupt closes. `AnswerUnparsableMessageWithParseError` then uses the
 default options.
 
-## 15: Length-prefix framing parses incomplete messages
-
-- **Area:** `JsonMessageSerializer.GetMessageLength` (JsonMessageSerializer.cs:83-91), `MessagingCore.RunConnection`
-- **Severity:** Medium for JSON-RPC users of `JsonMessageFraming.LengthPrefix`; RMP uses plain framing.
-
-For `LengthPrefix`, `GetMessageLength` returns `4 + length` as soon as the four prefix bytes have
-arrived, even if the content has not arrived completely. `RunConnection` then takes the available
-bytes as the message (`buffer.Take(length)`) and fails to parse it, which closes the connection.
-
-Steps to reproduce: deliver a length-prefixed message in two reads, the second part after the
-first was processed (`TestConnection` in TestSupport can do this).
-
-Expected: no length until the whole message has arrived. Actual: a parse error and a closed
-connection.
-
-Notes for the fix: return -1 while `bytes.Count < 4 + length`. Also check that a huge prefix is
-bounded by `MaxReceiveSize`.
-
-**Decision:** as in the notes. If a prefix that announces more than `MaxReceiveSize` (when the
-limit is set) is not already rejected, the connection is closed as soon as the prefix has arrived,
-without waiting for the content, the same way as for any other message over the limit; a negative
-length is a parse error.
-
 ## 18: A test of the observer loop can pass although the loop logs an error
 
 - **Area:** `RmpRouterShould.EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost`, `RmpRouter.NotifyObserver`
