@@ -8,6 +8,8 @@ namespace Unclassified.Messaging.UnitTests.Rmp.Util;
 [TestClass]
 public sealed class GlobShould
 {
+	public TestContext TestContext { get; set; }
+
 	/// <summary>
 	/// Checks that a pattern without wildcards or alternatives is a fixed topic.
 	/// </summary>
@@ -54,10 +56,27 @@ public sealed class GlobShould
 	[DataRow("a+b(c)|d^e$f", "a+b(c)|d^e$f", true)]
 	[DataRow("a+b", "aab", false)]
 	[DataRow("test.]}", "test.]}", true)]
+	[DataRow("test.1", "test.1\n", false)]
+	[DataRow("test.?", "test.1\n", false)]
 	public void MatchWholeTopic(string pattern, string topic, bool expected)
 	{
 		var glob = new Glob(pattern);
 
 		Assert.AreEqual(expected, glob.IsMatch(topic));
+	}
+
+	/// <summary>
+	/// Checks that a pattern that would backtrack exponentially rejects a long topic quickly.
+	/// </summary>
+	[TestMethod]
+	public async Task RejectTopicWithoutBacktracking()
+	{
+		var glob = new Glob("*a*a*a*a*a*a*a*a*b");
+		string topic = new('a', 60);
+
+		bool isMatch = await Task.Run(() => glob.IsMatch(topic), TestContext.CancellationToken)
+			.WaitAsync(TimeSpan.FromSeconds(2), TestContext.CancellationToken);
+
+		Assert.IsFalse(isMatch);
 	}
 }

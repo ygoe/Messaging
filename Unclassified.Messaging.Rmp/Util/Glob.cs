@@ -46,9 +46,15 @@ public class Glob
 	/// cached in the current instance.
 	/// </summary>
 	/// <returns>The <see cref="Regex"/> object that represents the glob pattern.</returns>
+	/// <remarks>
+	/// The pattern comes from a client and is matched against every posted topic, so the regex uses
+	/// <see cref="RegexOptions.NonBacktracking"/> to match in linear time. It supports every
+	/// construct that <see cref="GetRegexPattern"/> emits, which uses no backreferences or
+	/// lookarounds.
+	/// </remarks>
 	public Regex GetRegex()
 	{
-		regex ??= new Regex(GetRegexPattern());
+		regex ??= new Regex(GetRegexPattern(), RegexOptions.NonBacktracking);
 		return regex;
 	}
 
@@ -176,7 +182,7 @@ public class Glob
 		{
 			sb.Append(')');
 		}
-		sb.Append('$');
+		sb.Append(@"\z");
 		return sb.ToString();
 	}
 }

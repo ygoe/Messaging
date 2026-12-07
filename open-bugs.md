@@ -21,35 +21,6 @@ How to work on an entry:
   notes; apply it without asking again. Where the decision and the notes differ, the decision
   applies.
 
-## 1: Observe patterns can stall the router with catastrophic regex backtracking
-
-- **Area:** `Glob.GetRegex` (Rmp/Util/Glob.cs:51), `RmpClientContext.IsObserving`, `RmpRouter.DispatchPostItem`
-- **Severity:** High (security): any client can block all observe requests, without authorization.
-
-`Glob.GetRegex` builds a `Regex` from the client's pattern without a match timeout. The router runs
-it for every post against each observation, inside `pubSubLock`. A pattern such as
-`*a*a*a*a*a*a*a*a*b` (each `*` becomes `[^.]*`) backtracks exponentially on a topic without a dot.
-
-Steps to reproduce:
-1. A client observes `*a*a*a*a*a*a*a*a*b`.
-2. Any client posts to a topic of 60 `a` characters.
-
-Expected: the post is dispatched in milliseconds. Actual: a single match ran for more than 10 s
-in the review (6 wildcards took 4 s); during that time the post holds `pubSubLock`, so every observe
-request waits.
-
-Notes for the fix: give the regex a match timeout or `RegexOptions.NonBacktracking` (check that it
-supports the generated pattern and Native AOT), and decide how a timed-out match counts. In the same
-method, the generated pattern ends with `$`, which also matches before a final `\n`; AGENTS.md asks
-for `\z`.
-
-**Decision:** `Glob.GetRegex` creates the regex with `RegexOptions.NonBacktracking`, which matches in
-linear time, supports every construct that `GetRegexPattern` emits (no backreferences or
-lookarounds) and works under Native AOT. No match timeout, so there is no timed-out match to
-interpret. `GetRegexPattern` ends the pattern with `\z` instead of `$`. Add a `GlobShould` test
-that the pattern from the steps above rejects a topic of 60 `a` characters within a short
-`WaitAsync` limit, and a row that a topic with a final `\n` does not match.
-
 ## 2: RmpRouter.Post throws KeyNotFoundException from its abort callback
 
 - **Area:** `RmpRouter.Post` (RmpRouter.cs:1094-1099)
