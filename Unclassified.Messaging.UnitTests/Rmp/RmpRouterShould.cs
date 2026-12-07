@@ -75,6 +75,54 @@ public sealed partial class RmpRouterShould
 	}
 
 	/// <summary>
+	/// Checks that the topic buffer that an observer with history of a registered or available
+	/// topic causes is created once and kept for later observers and posts.
+	/// </summary>
+	[TestMethod]
+	[DataRow("registered.1", "registered.1")]
+	[DataRow("pattern.1", "pattern.1")]
+	[DataRow("available.*", "available.1")]
+	public async Task KeepTopicBufferCreatedForObserverOfRegisteredTopic(
+		string observedTopic,
+		string bufferTopic)
+	{
+		await using var router = new RegisteredTopicRouter();
+
+		await router.GetClient().Observe(
+			observedTopic,
+			startCount: 1,
+			cancellationToken: TestContext.CancellationToken);
+		await router.GetClient().Observe(
+			observedTopic,
+			startCount: 1,
+			cancellationToken: TestContext.CancellationToken);
+		await router.Post(bufferTopic, cancellationToken: TestContext.CancellationToken);
+
+		Assert.AreSequenceEqual([bufferTopic], router.CreatedTopics);
+	}
+
+	/// <summary>
+	/// Checks that the disposal disposes the topic buffer that an observer with history of a
+	/// registered or available topic causes.
+	/// </summary>
+	[TestMethod]
+	[DataRow("registered.1")]
+	[DataRow("pattern.1")]
+	[DataRow("available.*")]
+	public async Task DisposeTopicBufferCreatedForObserverOfRegisteredTopic(string observedTopic)
+	{
+		var router = new RegisteredTopicRouter();
+		await router.GetClient().Observe(
+			observedTopic,
+			startCount: 1,
+			cancellationToken: TestContext.CancellationToken);
+
+		await router.DisposeAsync();
+
+		Assert.AreEqual(1, router.DisposedCount);
+	}
+
+	/// <summary>
 	/// Checks that an item that the preprocessing discards does not reach an observer, also when
 	/// the post requests a confirmation.
 	/// </summary>
@@ -401,14 +449,43 @@ public sealed partial class RmpRouterShould
 			if (weak)
 				return null;
 			createdTopics.Enqueue(topic);
-			return new TrackingBuffer(this, topic);
+			return new TrackingBuffer(topic, () => OnBufferDisposed(topic));
 		}
 	}
 
 	/// <summary>
-	/// A topic buffer that keeps no items and reports its disposal to its router.
+	/// A router with a registered topic "registered.1", a registered topic pattern for
+	/// "pattern.&lt;number&gt;" and the available topic "available.1", that creates a weak topic
+	/// buffer for each of them, records their topics and counts their disposals.
 	/// </summary>
-	private sealed class TrackingBuffer(DisposalTrackingRouter router, string topic) : ITopicBuffer
+	private sealed class RegisteredTopicRouter : RmpRouter
+	{
+		private readonly ConcurrentQueue<string> createdTopics = new();
+		private int disposedCount;
+
+		public RegisteredTopicRouter()
+		{
+			registeredTopics.Add("registered.1");
+			registeredTopicPatterns.Add(@"^pattern\.[0-9]+\z");
+		}
+
+		public IEnumerable<string> CreatedTopics => createdTopics;
+
+		public int DisposedCount => disposedCount;
+
+		protected override ITopicBuffer? CreateTopicBuffer(string topic, bool weak = false)
+		{
+			createdTopics.Enqueue(topic);
+			return new TrackingBuffer(topic, () => Interlocked.Increment(ref disposedCount));
+		}
+
+		protected override IEnumerable<string> GetAvailableTopics() => ["available.1"];
+	}
+
+	/// <summary>
+	/// A topic buffer that keeps no items and reports its disposal.
+	/// </summary>
+	private sealed class TrackingBuffer(string topic, Action onDisposed) : ITopicBuffer
 	{
 		public string Topic => topic;
 
@@ -424,6 +501,6 @@ public sealed partial class RmpRouterShould
 			ClientContext? clientContext) =>
 			[];
 
-		public void Dispose() => router.OnBufferDisposed(topic);
+		public void Dispose() => onDisposed();
 	}
 }

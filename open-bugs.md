@@ -98,31 +98,6 @@ race forces the order or states what it relies on.
 writers; the handler is looked up under the lock and called outside of it. If no test can force the
 order without a library hook, the fix goes without a race test, and the commit message says why.
 
-## 10: Topic buffers for registered topics are created but never registered or disposed
-
-- **Area:** `RmpRouter.InitializeObserver` (RmpRouter.cs:1162-1205)
-- **Severity:** Low: leaked buffers and repeated creation, only with registered topics or patterns.
-
-`InitializeObserver` creates weak buffers for `registeredTopics`, `registeredTopicPatterns` and
-`GetAvailableTopics` with `CreateTopicBuffer` directly. They are never added to `topicBuffers`, so
-they are never disposed, are created again for every observe request, and ignore
-`isTopicBufferCreationStopped` during disposal. The doc comment of `registeredTopics` says the
-buffer "will be created", which suggests it should become the topic's buffer.
-
-Expected: such a buffer is created once through `GetOrCreateTopicBuffer` and disposed with the
-router. Actual: see above.
-
-Notes for the fix: a router subclass that registers a topic and counts creations and disposals of
-its buffers shows it (see `DisposalTrackingRouter` in `RmpRouterShould`).
-
-**Decision:** `InitializeObserver` gets these buffers through `GetOrCreateTopicBuffer(topic,
-weak: true)` for registered topics, registered topic patterns and `GetAvailableTopics` alike, so
-each becomes the topic's buffer, is reused by later observers and posts, is disposed with the
-router and is not created during disposal. Weak mode stays: in practice a buffer that has to be
-created for an observer is a storage-backed one, never the default implementation. Correct the doc
-comment of `registeredTopics` to say that the buffer is created in weak mode, like the one of
-`registeredTopicPatterns`.
-
 ## 11: An observer that requires an authorization gets no init message
 
 - **Area:** `RmpClientContext.Observe` (RmpClientContext.cs:102)

@@ -51,8 +51,9 @@ public class RmpRouter : IAsyncDisposable
 
 	/// <summary>
 	/// A collection of topics that are known to exist. If an observer matches a registered topic
-	/// that does not yet have a topic buffer, the topic buffer will be created. This allows
-	/// storage-backed topic buffers to provide data before they were created due to a post request.
+	/// that does not yet have a topic buffer, the topic buffer will be created in weak mode, i.e.
+	/// only if it is not the default implementation. This allows storage-backed topic buffers to
+	/// provide data before they were created due to a post request.
 	/// </summary>
 	protected ConcurrentBag<string> registeredTopics = [];
 
@@ -1189,7 +1190,7 @@ public class RmpRouter : IAsyncDisposable
 		{
 			if (!matchingTopicBuffers.ContainsKey(regTopic) && glob.IsMatch(regTopic))
 			{
-				var topicBuffer = CreateTopicBuffer(regTopic, weak: true);
+				var topicBuffer = GetOrCreateTopicBuffer(regTopic, weak: true);
 				if (topicBuffer != null)
 				{
 					matchingTopicBuffers.Add(topicBuffer.Topic, topicBuffer);
@@ -1204,7 +1205,7 @@ public class RmpRouter : IAsyncDisposable
 			{
 				if (Regex.IsMatch(topic, regTopicPattern, RegexOptions.CultureInvariant))
 				{
-					var topicBuffer = CreateTopicBuffer(topic, weak: true);
+					var topicBuffer = GetOrCreateTopicBuffer(topic, weak: true);
 					if (topicBuffer != null)
 					{
 						matchingTopicBuffers.Add(topicBuffer.Topic, topicBuffer);
@@ -1221,7 +1222,7 @@ public class RmpRouter : IAsyncDisposable
 			{
 				if (!matchingTopicBuffers.ContainsKey(availableTopic) && glob.IsMatch(availableTopic))
 				{
-					var topicBuffer = CreateTopicBuffer(availableTopic, weak: true);
+					var topicBuffer = GetOrCreateTopicBuffer(availableTopic, weak: true);
 					if (topicBuffer != null)
 					{
 						matchingTopicBuffers.Add(topicBuffer.Topic, topicBuffer);
