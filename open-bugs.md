@@ -304,29 +304,6 @@ after a reconnect. `rmp-client.js` stores them only when `response.added` is tru
 keying by topic and the same condition. The restore of existence observations follows the decision
 of entry 4.
 
-## 14: The parse error response is lost when the send buffer is on
-
-- **Area:** `MessagingCore.RunConnection` and `HandleMessage` (MessagingCore.cs:731-760, 936-941), `BufferedConnection.Close`
-- **Severity:** Low: the other side gets no explanation before the connection closes.
-
-After a message that cannot be parsed, `HandleMessage` sends a `parseError` response and returns
-false, and `RunConnection` closes the connection right away. With the send buffer on, which is the
-default (`SendBufferMaxSize` 10000), the response is still in the `BufferedConnection`, and its
-`Close` discards unsent data. `RmpClientContext.CloseAfterWatchdogTimeout` flushes before closing,
-`RunConnection` does not.
-
-Expected: the error response is sent before the connection closes. Actual: it is dropped.
-`MessagingCoreShould.AnswerUnparsableMessageWithParseError` turns the send buffer off for this
-reason.
-
-Notes for the fix: flush before closing in `RunConnection`, or let `BufferedConnection.Close` send
-what it holds; then the test can use the default options.
-
-**Decision:** `RunConnection` flushes the send buffer before it closes the connection after a
-message that cannot be parsed, like `CloseAfterWatchdogTimeout`. `BufferedConnection.Close` keeps
-discarding unsent data for abrupt closes. `AnswerUnparsableMessageWithParseError` then uses the
-default options.
-
 ## 18: A test of the observer loop can pass although the loop logs an error
 
 - **Area:** `RmpRouterShould.EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost`, `RmpRouter.NotifyObserver`

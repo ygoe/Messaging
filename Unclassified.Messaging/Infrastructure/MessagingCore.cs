@@ -650,78 +650,11 @@ public class MessagingCore
 				}).Forget(logger);
 			}
 
-			var buffer = new List<byte>();
-			const int bufferSize = 256;
-			byte[] data = new byte[bufferSize];
-			bool isReceiveSizeExceeded = false;
-			while (!error && !isReceiveSizeExceeded)
+			error = !await ReceiveMessages(clientContext).ConfigureAwait(false);
+			if (error)
 			{
-				logger?.LogTrace("Reading from connection");
-				int len;
-				try
-				{
-					len = await clientContext.Connection.Read(data, stopCts.Token).ConfigureAwait(false);
-				}
-				catch (Exception ex)
-				{
-					// Connection closed locally or reset
-					if (!stopCts.IsCancellationRequested)
-					{
-						logger?.LogDebug("Connection read failed, probably closed: {Message}", ex.Message);
-					}
-					len = 0;
-				}
-				if (len == 0)
-				{
-					// Connection closed remotely
-					break;
-				}
-				clientContext.LastTrafficTime = DateTime.UtcNow;
-				clientContext.LastReceivedTime = DateTime.UtcNow;
-				if (receiveHandler != null)
-					await receiveHandler(clientContext).ConfigureAwait(false);
-				//logger?.LogTrace("Read from connection: " + System.Text.Encoding.UTF8.GetString(data, 0, len));
-				if (maxReceiveSize > 0 && buffer.Count + len > maxReceiveSize)
-				{
-					// Maximum message size exceeded, close connection to protect memory consumption
-					break;
-				}
-				buffer.AddRange(data[..len]);
-				//logger?.LogTrace("Current buffer: " + System.Text.Encoding.UTF8.GetString(buffer.ToArray()));
-				while (!error)
-				{
-					int length = GetReceivedLength(clientContext, buffer);
-					if (length <= 0)
-					{
-						// No complete message received. Do again and receive some more, unless the
-						// announced length already exceeds the maximum size.
-						isReceiveSizeExceeded = IsAnnouncedReceiveSizeExceeded(clientContext, buffer);
-						break;
-					}
-
-					// A complete message was received
-					byte[] msgBytes = buffer.Take(length).ToArray();
-					buffer.RemoveRange(0, length);
-					// Free some memory if more than what's expected is allocated
-					if (buffer.Capacity > bufferSize)
-						buffer.TrimExcess();
-
-					bool continueConnection;
-					if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
-					{
-						continueConnection = await HandleHandshake(msgBytes, clientContext).ConfigureAwait(false);
-					}
-					else
-					{
-						continueConnection = await HandleMessage(msgBytes, clientContext).ConfigureAwait(false);
-					}
-
-					if (!continueConnection)
-					{
-						error = true;
-						break;
-					}
-				}
+				// Send a pending error response before the connection is closed
+				await FlushBeforeClose(clientContext).ConfigureAwait(false);
 			}
 		}
 		finally
@@ -747,6 +680,108 @@ public class MessagingCore
 			OnConnectionClosed(clientContext);
 		}
 		return !error;
+	}
+
+	/// <summary>
+	/// Reads from the connection and handles each complete handshake or message until the
+	/// connection is closed, the receive size is exceeded or a received item ends the connection.
+	/// </summary>
+	/// <param name="clientContext">The context of the connection.</param>
+	/// <returns>false if a received handshake or message ended the connection; otherwise,
+	///   true.</returns>
+	private async Task<bool> ReceiveMessages(ClientContext clientContext)
+	{
+		var buffer = new List<byte>();
+		const int bufferSize = 256;
+		byte[] data = new byte[bufferSize];
+		bool isReceiveSizeExceeded = false;
+		while (!isReceiveSizeExceeded)
+		{
+			logger?.LogTrace("Reading from connection");
+			int len;
+			try
+			{
+				len = await clientContext.Connection.Read(data, stopCts.Token).ConfigureAwait(false);
+			}
+			catch (Exception ex)
+			{
+				// Connection closed locally or reset
+				if (!stopCts.IsCancellationRequested)
+				{
+					logger?.LogDebug("Connection read failed, probably closed: {Message}", ex.Message);
+				}
+				len = 0;
+			}
+			if (len == 0)
+			{
+				// Connection closed remotely
+				break;
+			}
+			clientContext.LastTrafficTime = DateTime.UtcNow;
+			clientContext.LastReceivedTime = DateTime.UtcNow;
+			if (receiveHandler != null)
+				await receiveHandler(clientContext).ConfigureAwait(false);
+			//logger?.LogTrace("Read from connection: " + System.Text.Encoding.UTF8.GetString(data, 0, len));
+			if (maxReceiveSize > 0 && buffer.Count + len > maxReceiveSize)
+			{
+				// Maximum message size exceeded, close connection to protect memory consumption
+				break;
+			}
+			buffer.AddRange(data[..len]);
+			//logger?.LogTrace("Current buffer: " + System.Text.Encoding.UTF8.GetString(buffer.ToArray()));
+			while (true)
+			{
+				int length = GetReceivedLength(clientContext, buffer);
+				if (length <= 0)
+				{
+					// No complete message received. Do again and receive some more, unless the
+					// announced length already exceeds the maximum size.
+					isReceiveSizeExceeded = IsAnnouncedReceiveSizeExceeded(clientContext, buffer);
+					break;
+				}
+
+				// A complete message was received
+				byte[] msgBytes = buffer.Take(length).ToArray();
+				buffer.RemoveRange(0, length);
+				// Free some memory if more than what's expected is allocated
+				if (buffer.Capacity > bufferSize)
+					buffer.TrimExcess();
+
+				bool continueConnection;
+				if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
+				{
+					continueConnection = await HandleHandshake(msgBytes, clientContext).ConfigureAwait(false);
+				}
+				else
+				{
+					continueConnection = await HandleMessage(msgBytes, clientContext).ConfigureAwait(false);
+				}
+
+				if (!continueConnection)
+					return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// Sends the data that the connection still buffers before it is closed.
+	/// </summary>
+	/// <remarks>
+	/// Closing a <see cref="BufferedConnection"/> discards its unsent data, which can hold an error
+	/// response that explains why the connection is closed.
+	/// </remarks>
+	/// <param name="clientContext">The context of the connection.</param>
+	private async Task FlushBeforeClose(ClientContext clientContext)
+	{
+		try
+		{
+			await clientContext.Connection.Flush(stopCts.Token).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogDebug("Flushing the connection before closing it failed: {Message}", ex.Message);
+		}
 	}
 
 	/// <summary>

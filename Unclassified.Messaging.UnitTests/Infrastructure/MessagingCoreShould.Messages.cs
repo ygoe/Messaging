@@ -15,8 +15,8 @@ public sealed partial class MessagingCoreShould
 	/// serialized with the negotiated serialization type.
 	/// </summary>
 	/// <remarks>
-	/// The send buffer is off: the core closes the connection right after the error, and a buffered
-	/// connection discards its unsent data when it is closed.
+	/// The send buffer is on, as by default, so the error response must be flushed before the
+	/// connection is closed.
 	/// </remarks>
 	[TestMethod]
 	public async Task AnswerUnparsableMessageWithParseError()
@@ -25,9 +25,7 @@ public sealed partial class MessagingCoreShould
 		var serializerFactory = new RecordingSerializerFactory(
 			new CompletedHandshakeSerializer(),
 			CreateJsonSerializer());
-		var core = CreateCore(
-			serializerFactory,
-			options: new MessagingOptions { SendBufferMaxSize = 0 });
+		var core = CreateCore(serializerFactory);
 		var connectionTask = core.RunServerConnection(connection);
 
 		_ = connection.Deliver(UnparsableMessage);
@@ -49,8 +47,7 @@ public sealed partial class MessagingCoreShould
 	{
 		var connection = new TestConnection();
 		var core = CreateCore(
-			new RecordingSerializerFactory(null, CreateJsonSerializer(JsonMessageFraming.LengthPrefix)),
-			options: new MessagingOptions { SendBufferMaxSize = 0 });
+			new RecordingSerializerFactory(null, CreateJsonSerializer(JsonMessageFraming.LengthPrefix)));
 		var connectionTask = core.RunServerConnection(connection);
 
 		_ = connection.Deliver([0xff, 0xff, 0xff, 0xfe, (byte)'{', (byte)'}']);
