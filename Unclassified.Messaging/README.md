@@ -109,6 +109,8 @@ An exception thrown by a request handler is sent back as an error response with 
 
 On the sending side, an error response throws the exception that the message type creates, usually a `RemoteException`. A request whose connection closes before the response arrives throws an `InvalidOperationException`.
 
+A response or error response that no request awaits, for example because its request has stopped waiting, is ignored and answered with nothing. Each side numbers its own requests, so an error about such a response could not be told from the error response to a request of the receiver with the same ID.
+
 ## License
 
 MIT license. Copyright Yves Goergen.

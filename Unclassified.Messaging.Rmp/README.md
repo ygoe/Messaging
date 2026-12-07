@@ -153,6 +153,8 @@ The router and the client accept `MessagingOptions` for the reconnect delays, th
 
 An error response throws a `RemoteException` with a `RemoteError` code. An exception thrown by a post handler is sent back to the caller as such an error. A request whose connection closes before the response arrives throws an `InvalidOperationException`.
 
+A response or error response that no request awaits, such as an observer's late answer to a confirmed post whose timeout has passed, is ignored by the router and the clients and answered with nothing.
+
 ## Protocol
 
 RMP messages are JSON objects, sent one after another without a length prefix, after a handshake that negotiates the connection parameters. A request has an `action`; its response has the same `id` and no `action`:

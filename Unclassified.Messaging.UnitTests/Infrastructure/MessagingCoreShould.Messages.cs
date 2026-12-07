@@ -100,6 +100,54 @@ public sealed partial class MessagingCoreShould
 	}
 
 	/// <summary>
+	/// Checks that a response that is not awaited is answered with nothing, so that a pending
+	/// request of the other side with the same ID stays pending.
+	/// </summary>
+	/// <remarks>
+	/// Each side numbers its own requests, so the other side's request with the same ID is
+	/// unrelated. Whatever the receiver sends is passed on to the other side.
+	/// </remarks>
+	[TestMethod]
+	[DataRow(false, DisplayName = "Response")]
+	[DataRow(true, DisplayName = "Error response")]
+	public async Task IgnoreUnawaitedResponse(bool isError)
+	{
+		var serializerFactory = new RecordingSerializerFactory(null, CreateJsonSerializer());
+		var options = new MessagingOptions { SendBufferMaxSize = 0 };
+		var receiverConnection = new TestConnection();
+		var receiver = CreateCore(serializerFactory, options: options);
+		var receiverTask = receiver.RunServerConnection(receiverConnection);
+		var otherConnection = new TestConnection();
+		var other = CreateCore(serializerFactory, options: options);
+		var otherTask = other.RunServerConnection(otherConnection);
+		var otherRequest = new RmpMessage { Action = RmpMessage.Actions.Ping };
+		var otherResponseTask = other.SendWithResponse(
+			otherRequest,
+			otherConnection,
+			TestContext.CancellationToken);
+		string unawaitedResponse = isError ?
+			$$"""{"id":{{otherRequest.Id}},"error":"timeout"}""" :
+			$$"""{"id":{{otherRequest.Id}}}""";
+
+		await receiverConnection.Deliver(unawaitedResponse)
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		var answers = receiverConnection.TakeSentTexts();
+		foreach (string answer in answers)
+		{
+			await otherConnection.Deliver(answer).WaitAsync(WaitLimit, TestContext.CancellationToken);
+		}
+
+		Assert.IsFalse(otherResponseTask.IsCompleted);
+		Assert.HasCount(1, other.ServerClients[otherConnection].AwaitedResponses);
+		Assert.IsEmpty(answers);
+		receiverConnection.Close();
+		otherConnection.Close();
+		await Task.WhenAll(receiverTask, otherTask).WaitAsync(WaitLimit, TestContext.CancellationToken);
+		await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => otherResponseTask)
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+	}
+
+	/// <summary>
 	/// Checks that a length-prefixed message whose content arrives in two reads is received as one
 	/// message once it is complete.
 	/// </summary>

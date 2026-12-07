@@ -1017,7 +1017,7 @@ public class MessagingCore
 		}
 
 		// Handle response message
-		await HandleResponse(message, clientContext).ConfigureAwait(false);
+		HandleResponse(message, clientContext);
 		return true;
 	}
 
@@ -1083,46 +1083,40 @@ public class MessagingCore
 		}
 	}
 
-	private async Task HandleResponse(IMessage message, ClientContext clientContext)
+	/// <summary>
+	/// Completes the pending request that awaits the received response or error response.
+	/// </summary>
+	/// <remarks>
+	/// A response that is not awaited (any more) is ignored and answered with nothing. Each side
+	/// numbers its own requests, so an error sent back with the response's ID could not be told
+	/// from the error response to an unrelated request of the other side with the same ID, and
+	/// would fail that request.
+	/// </remarks>
+	private void HandleResponse(IMessage message, ClientContext clientContext)
 	{
-		if (message.IsError && message.Id != null)
+		if (message.Id == null)
 		{
-			var exception = message.GetException();
-			lock (clientContext.AwaitedResponses)
-			{
-				if (clientContext.AwaitedResponses.TryGetValue((long)message.Id, out var tcs))
-				{
-					clientContext.AwaitedResponses.Remove((long)message.Id);
-					if (clientContext.AwaitedResponses.Count > 20)
-						clientContext.AwaitedResponses.TrimExcess();
-					tcs.TrySetExceptionAsync(exception);
-					return;
-				}
-			}
-			// Only report the error if the same error wasn't received to prevent an endless loop between both parties
-			if (exception is not RemoteException rex || rex.Code != RemoteError.UnawaitedResponse)
-			{
-				await SendError(clientContext, message.Id, RemoteError.UnawaitedResponse, "Not an awaited response").ConfigureAwait(false);
-			}
+			// Anything else is unusable, ignore it
 			return;
 		}
-		if (message.Id != null)
+		lock (clientContext.AwaitedResponses)
 		{
-			lock (clientContext.AwaitedResponses)
+			if (clientContext.AwaitedResponses.TryGetValue((long)message.Id, out var tcs))
 			{
-				if (clientContext.AwaitedResponses.TryGetValue((long)message.Id, out var tcs))
-				{
-					clientContext.AwaitedResponses.Remove((long)message.Id);
-					if (clientContext.AwaitedResponses.Count > 20)
-						clientContext.AwaitedResponses.TrimExcess();
+				clientContext.AwaitedResponses.Remove((long)message.Id);
+				if (clientContext.AwaitedResponses.Count > 20)
+					clientContext.AwaitedResponses.TrimExcess();
+				if (message.IsError)
+					tcs.TrySetExceptionAsync(message.GetException());
+				else
 					tcs.TrySetResultAsync(message);
-					return;
-				}
+				return;
 			}
-			await SendError(clientContext, message.Id, RemoteError.UnawaitedResponse, "Not an awaited response").ConfigureAwait(false);
-			return;
 		}
-		// Anything else is unusable, ignore it
+		logger?.LogDebug(
+			"Ignoring unawaited response with ID {MessageId} from \"{Address}\"",
+			message.Id,
+			clientContext.Connection.Address);
 	}
 
 	private async Task SendError(ClientContext clientContext, long? messageId, RemoteError code, string? message)

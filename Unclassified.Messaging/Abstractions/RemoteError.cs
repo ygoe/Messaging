@@ -11,8 +11,6 @@ public enum RemoteError
 	Unknown,
 	/// <summary>The message could not be parsed.</summary>
 	ParseError,
-	/// <summary>The received response was not awaited by any pending request.</summary>
-	UnawaitedResponse,
 	/// <summary>Internal error.</summary>
 	InternalError,
 	/// <summary>The operation is not supported.</summary>
