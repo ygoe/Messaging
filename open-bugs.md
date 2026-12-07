@@ -376,25 +376,6 @@ limit is set) is not already rejected, the connection is closed as soon as the p
 without waiting for the content, the same way as for any other message over the limit; a negative
 length is a parse error.
 
-## 16: Times given as ISO 8601 strings become local times
-
-- **Area:** `RmpMessage.DeserializeDateTime` (RmpMessage.cs:450)
-- **Severity:** Medium: wrong history selection on machines outside UTC.
-
-A string time is parsed with `DateTime.Parse`, which converts a time with `Z` or an offset to the
-local time zone and returns `DateTimeKind.Local`. All other times in the router are UTC, and
-`DateTime` comparisons ignore the kind, so in a topic buffer such a time is off by the UTC offset.
-`RmpMessageShould.ReadStringAsIsoTime` compares only the instant, so it passes either way.
-
-Expected: a UTC `DateTime`. Actual: a local `DateTime`.
-
-Notes for the fix: parse with `DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal`
-and `CultureInfo.InvariantCulture`; then make the test check the kind as well.
-
-**Decision:** as in the notes: a string without a zone is taken as UTC, and the result is always
-`DateTimeKind.Utc`. `ReadStringAsIsoTime` checks the kind, with rows for `Z`, an offset and no
-zone.
-
 ## 17: GetClient after disposal returns a disposed or never-connecting client
 
 - **Area:** `RmpRouter.GetClient` (RmpRouter.cs:118-134), `RmpRouter.DisposeAsyncCore`

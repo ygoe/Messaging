@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -430,7 +431,8 @@ public class RmpMessage : IMessage
 	/// <remarks>
 	/// The time can be specified as string in ISO 8601 format, as number representing seconds or
 	/// milliseconds since UNIX epoch (UNIX/JavaScript timestamp), or as number representing seconds
-	/// before the current time.
+	/// before the current time. The result is always a UTC time; a string without a zone is taken
+	/// as UTC.
 	/// </remarks>
 	public static DateTime? DeserializeDateTime(JsonNode? node)
 	{
@@ -447,7 +449,10 @@ public class RmpMessage : IMessage
 				else
 					return DateTime.UnixEpoch.AddMilliseconds(number);
 			case JsonValueKind.String:
-				return DateTime.Parse((string)node!);
+				return DateTime.Parse(
+					(string)node!,
+					CultureInfo.InvariantCulture,
+					DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);
 			default:
 				throw new ArgumentException("Invalid DateTime value type.");
 		}

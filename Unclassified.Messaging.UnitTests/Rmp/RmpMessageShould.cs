@@ -57,21 +57,22 @@ public sealed class RmpMessageShould
 	}
 
 	/// <summary>
-	/// Checks that a string is read as an ISO 8601 time.
+	/// Checks that a string is read as an ISO 8601 time in UTC.
 	/// </summary>
 	/// <remarks>
-	/// The test compares the instant in UTC, whatever kind of time the result is.
+	/// A time without a zone is taken as UTC. <see cref="DateTime"/> comparisons ignore the kind,
+	/// so the kind is checked on its own.
 	/// </remarks>
 	[TestMethod]
 	[DataRow("2026-06-21T10:00:00Z")]
 	[DataRow("2026-06-21T12:00:00+02:00")]
+	[DataRow("2026-06-21T10:00:00")]
 	public void ReadStringAsIsoTime(string text)
 	{
 		var time = RmpMessage.DeserializeDateTime(text);
 
-		Assert.AreEqual(
-			new DateTime(2026, 6, 21, 10, 0, 0, DateTimeKind.Utc),
-			time?.ToUniversalTime());
+		Assert.AreEqual(new DateTime(2026, 6, 21, 10, 0, 0, DateTimeKind.Utc), time);
+		Assert.AreEqual(DateTimeKind.Utc, time?.Kind);
 	}
 
 	/// <summary>
