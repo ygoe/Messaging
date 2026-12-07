@@ -230,7 +230,7 @@ Connection setup and teardown are highly concurrent: handshake completion can be
 
 - The libraries make their internal types visible to the test project with `InternalsVisibleTo` (in each library's `.csproj`), so tests call them directly instead of making them public.
 - Run the tests with `dotnet test --project Unclassified.Messaging.UnitTests`. `global.json` selects the Microsoft.Testing.Platform runner, so the test project must keep `EnableMSTestRunner`.
-- A test class that needs its `TestContext` declares the property `public TestContext TestContext { get; set; }` as the first member of its main file, not a constructor parameter. MSTest sets the property on each new instance of the class before it runs the test. Pass `TestContext.CancellationToken` only to a parameter that means "stop waiting", never to `abortCancellationToken`, which aborts the observers of a confirmed post.
+- A test class that needs its `TestContext` declares the property `public TestContext TestContext { get; set; }` in its main file, not as a constructor parameter. The property follows the fields and precedes the constructor and the other members. In a file that groups its members in `#region` blocks, it goes into a `Properties` region, after the `Private data` region if there is one. MSTest sets the property on each new instance of the class before it runs the test. Pass `TestContext.CancellationToken` only to a parameter that means "stop waiting", never to `abortCancellationToken`, which aborts the observers of a confirmed post.
 
 ### Test doubles
 
