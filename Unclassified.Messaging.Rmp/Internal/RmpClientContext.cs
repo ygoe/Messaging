@@ -75,7 +75,7 @@ internal class RmpClientContext : ClientContext
 		DateTime? endTime,
 		int startCount,
 		int endCount,
-		Func<RmpClientContext, string, DateTime?, DateTime?, int, int, Task> initialize)
+		Func<RmpClientContext, string, DateTime?, DateTime?, int, int, bool, Task> initialize)
 	{
 		long handle;
 		bool added;
@@ -99,11 +99,12 @@ internal class RmpClientContext : ClientContext
 			}
 			handle = observation.Handle;
 		}
-		if (string.IsNullOrWhiteSpace(requireAuth))
-		{
-			// Always send the requested data, no matter whether the observation was already active
-			await initialize(this, topic, startTime, endTime, startCount, endCount).ConfigureAwait(false);
-		}
+		// Always send the requested data, no matter whether the observation was already active.
+		// An observation with a required authorization gets no history items because the posting
+		// client of a buffered item is unknown.
+		bool isHistoryHidden = !string.IsNullOrWhiteSpace(requireAuth);
+		await initialize(this, topic, startTime, endTime, startCount, endCount, isHistoryHidden)
+			.ConfigureAwait(false);
 		return (handle, added);
 	}
 

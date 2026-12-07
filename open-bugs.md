@@ -98,28 +98,6 @@ race forces the order or states what it relies on.
 writers; the handler is looked up under the lock and called outside of it. If no test can force the
 order without a library hook, the fix goes without a race test, and the commit message says why.
 
-## 11: An observer that requires an authorization gets no init message
-
-- **Area:** `RmpClientContext.Observe` (RmpClientContext.cs:102)
-- **Severity:** Low, may be intended in part.
-
-`Observe` skips `InitializeObserver` when the observation has `requireAuth`, so the observer gets
-no init message at all, not even an empty one. The README says the handler is called once with the
-history, "an empty list if there are none". Skipping the history items may be deliberate (the doc
-comment of `RmpMessage.RequireAuth` says no history can be retrieved), but an observer that waits
-for its init message waits forever.
-
-Expected: an empty init message when history was requested. Actual: none.
-
-Notes for the fix: decide the intended behaviour; then send an empty set, or document the
-exception in the README and the doc comments.
-
-**Decision:** when an observation with `requireAuth` requests history (a start or end time or
-count), the router sends an init message with an empty item list, so that the observer's handler
-is called once as the README promises. No history items are sent for it. Document in the README
-and in the doc comment of `RmpMessage.RequireAuth` that such an observation gets an empty init.
-Check that `rmp-client.js` handles the empty init like any other.
-
 ## 12: A restored observation does not request the same end of its history
 
 - **Area:** `RmpClient.ObserveData`, `RmpClient.Observe`, `RmpClient.RestoreObservations` (RmpClient.cs:47-66, 373-388, 766-776)

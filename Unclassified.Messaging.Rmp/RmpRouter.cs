@@ -1166,7 +1166,8 @@ public class RmpRouter : IAsyncDisposable
 		DateTime? startTime,
 		DateTime? endTime,
 		int startCount,
-		int endCount)
+		int endCount,
+		bool isHistoryHidden)
 	{
 		// Don't bother the client with an init message if it didn't request any historic data
 		if (startTime == null && startCount == 0 && endTime == null && endCount == 0)
@@ -1239,7 +1240,9 @@ public class RmpRouter : IAsyncDisposable
 
 			tasks.Add(Task.Run(() =>
 			{
-				var items = topicBuffer.GetItems(startTime, endTime, startCount, endCount, clientContext).ToList();
+				List<PostItem> items = isHistoryHidden ?
+					[] :
+					topicBuffer.GetItems(startTime, endTime, startCount, endCount, clientContext).ToList();
 				// Always send the set of init items, even if empty. This allows the observer to know
 				// when the data is complete and that it doesn't need to wait longer.
 				clientContext.PostQueue.Enqueue(new PostItemSet(topicBuffer.Topic, items));

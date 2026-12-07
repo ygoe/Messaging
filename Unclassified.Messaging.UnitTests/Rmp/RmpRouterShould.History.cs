@@ -74,6 +74,35 @@ public sealed partial class RmpRouterShould
 	}
 
 	/// <summary>
+	/// Checks that an observer that requires an authorization receives an empty history of a topic
+	/// with buffered items.
+	/// </summary>
+	[TestMethod]
+	public async Task SendEmptyHistoryToAuthObserver()
+	{
+		await using var router = new RmpRouter();
+		await router.Post("test.1", data: 1, cancellationToken: TestContext.CancellationToken);
+		var client = router.GetClient();
+		var historyItems = new TaskCompletionSource<IReadOnlyList<PostItem>>(
+			TaskCreationOptions.RunContinuationsAsynchronously);
+
+		await client.Observe(
+			"test.1",
+			auth: "admin",
+			startCount: 1,
+			handler: context =>
+			{
+				if (context.HistoryItems != null)
+					historyItems.TrySetResult(context.HistoryItems);
+				return Task.FromResult<JsonNode?>(null);
+			},
+			cancellationToken: TestContext.CancellationToken);
+		var items = await historyItems.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.IsEmpty(items);
+	}
+
+	/// <summary>
 	/// Checks that an observer of a pattern receives one history for each topic buffer that matches
 	/// the pattern.
 	/// </summary>

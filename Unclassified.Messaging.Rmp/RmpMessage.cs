@@ -152,7 +152,8 @@ public class RmpMessage : IMessage
 
 	/// <summary>
 	/// Gets or sets the required client authorization to notify this observer. If set, no historic
-	/// data can be retrieved because its originally posting client is unknown.
+	/// data can be retrieved because its originally posting client is unknown; an observer that
+	/// requests history gets an init message with an empty item list instead.
 	/// </summary>
 	[JsonPropertyName("requireAuth"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	public string? RequireAuth { get; set; }

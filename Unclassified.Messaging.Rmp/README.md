@@ -83,7 +83,7 @@ A topic is a name like `sensors.temperature`; the router does not interpret its 
 
 - **History:** `startTime`, `endTime`, `startCount` and `endCount` request buffered items of the topic. The router sends them in a single message before the new items, which calls the handler once with the items in `PostContext.HistoryItems`, an empty list if there are none. The JavaScript client passes them to the handler as an array.
 - **Priority and exclusivity:** `priority` decides which observer receives a post for a single observer: the one with the highest priority, and among those the latest one. An `exclusive` observer must be the only observer of its topic: the router rejects it if another observer exists, and rejects any further observer. It cannot use a pattern.
-- **Authorization:** With `auth`, the observer only sees posts of clients that have this authorization, as decided by the router.
+- **Authorization:** With `auth`, the observer only sees posts of clients that have this authorization, as decided by the router. Since the router does not know who posted a buffered item, such an observer gets no history: if it requests history, its handler is called once with an empty list.
 - **Reconnect:** By default, the client repeats its observe requests after a reconnect (`autoRestore`).
 
 `ObserveExists` notifies a client when an observer of a topic appears or disappears.
