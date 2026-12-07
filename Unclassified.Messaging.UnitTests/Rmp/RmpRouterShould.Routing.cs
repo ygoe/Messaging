@@ -310,6 +310,28 @@ public sealed partial class RmpRouterShould
 	}
 
 	/// <summary>
+	/// Checks that a confirmed post whose abort token is cancelled before it starts ignores the
+	/// abort and is dispatched and confirmed as usual.
+	/// </summary>
+	[TestMethod]
+	public async Task IgnoreAbortOfConfirmedPostBeforeItStarts()
+	{
+		await using var router = new RmpRouter();
+		await ObserveWithName(router.GetClient(), "observer");
+		using var abortCts = new CancellationTokenSource();
+		abortCts.Cancel();
+
+		var response = await router.Post(
+			"test.1",
+			confirm: true,
+			timeout: TimeSpan.FromSeconds(5),
+			abortCancellationToken: abortCts.Token,
+			cancellationToken: TestContext.CancellationToken);
+
+		Assert.AreEqual("observer", FormatResultNames(response));
+	}
+
+	/// <summary>
 	/// Checks that the progress that an observer reports reaches the progress handler of a post,
 	/// with the instance of the observer.
 	/// </summary>

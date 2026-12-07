@@ -1094,8 +1094,21 @@ public class RmpRouter : IAsyncDisposable
 		// Handle simulated request message
 		using (abortCancellationToken.Register(() =>
 		{
-			if (confirm)
-				clientContext.PostAbortCtsById[(int)request.Id].Cancel();
+			// There is no entry before OnPost has added it, after it has released the post, or
+			// when the post item was discarded
+			if (!confirm)
+				return;
+			if (!clientContext.PostAbortCtsById.TryGetValue((long)request.Id, out var cts))
+				return;
+			try
+			{
+				cts.Cancel();
+			}
+			catch (ObjectDisposedException)
+			{
+				// CancellationTokenSource was just removed. This is the same situation as if we
+				// hadn't found the post ID in the first place.
+			}
 		}))
 		{
 			var response = await OnPost(request, clientContext).ConfigureAwait(false);

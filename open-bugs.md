@@ -21,32 +21,6 @@ How to work on an entry:
   notes; apply it without asking again. Where the decision and the notes differ, the decision
   applies.
 
-## 2: RmpRouter.Post throws KeyNotFoundException from its abort callback
-
-- **Area:** `RmpRouter.Post` (RmpRouter.cs:1094-1099)
-- **Severity:** Medium: an exception from the caller's own abort token.
-
-The callback registered on `abortCancellationToken` reads
-`clientContext.PostAbortCtsById[(int)request.Id]` with the indexer. The entry does not always exist:
-
-1. The token is already cancelled when `Post(confirm: true, abortCancellationToken: ...)` is
-   called. `Register` runs the callback at once, before `OnPost` has added the entry, so `Post`
-   throws `KeyNotFoundException`.
-2. `PreProcessPostItem` discards the item, so `OnPost` never adds the entry. Cancelling the token
-   while `Post` runs throws.
-3. The token is cancelled after `OnPost` has released the post (`ReleasePost`) but before `Post`
-   disposes the registration. The exception is thrown on the thread that cancels the token.
-
-Expected: an abort for a post that has no observers to abort does nothing. Actual:
-`KeyNotFoundException`.
-
-Notes for the fix: use `TryGetValue`, and handle a disposed CTS like `OnAbort` does. Case 1 can be
-tested directly with a cancelled token.
-
-**Decision:** as in the notes: the callback looks the entry up with `TryGetValue`, does nothing
-when there is none, and ignores an `ObjectDisposedException` of the CTS like `OnAbort`. Regression
-test of case 1 in `RmpRouterShould` (the abort is not reported as a failure, so not `ShouldFailTo`).
-
 ## 3: Confirmation timeouts below one second are rejected, fractions are cut off
 
 - **Area:** `RmpClient.Post` (RmpClient.cs:658), `RmpRouter.Post` (RmpRouter.cs:1083), `RmpRouter.ValidatePostRequest`, `RmpMessage.Timeout`
