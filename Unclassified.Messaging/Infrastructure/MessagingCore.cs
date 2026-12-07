@@ -402,15 +402,7 @@ public class MessagingCore
 			foreach (var kvp in serverClients)
 			{
 				kvp.Key.Close();
-				// Cancel all awaited responses
-				lock (kvp.Value.AwaitedResponses)
-				{
-					foreach (var kvp2 in kvp.Value.AwaitedResponses)
-					{
-						kvp2.Value.TrySetCanceledAsync();
-					}
-					kvp.Value.AwaitedResponses.Clear();
-				}
+				FailAwaitedResponses(kvp.Value);
 			}
 			serverClients.Clear();
 		}
@@ -848,8 +840,23 @@ public class MessagingCore
 			}
 		}
 
-		// Fail all awaited responses from this connection. They can no longer arrive, also not after
-		// the client has reconnected, because that is a new connection.
+		FailAwaitedResponses(clientContext);
+	}
+
+	private static InvalidOperationException CreateConnectionClosedException() =>
+		new("The connection has been closed before a response was received.");
+
+	/// <summary>
+	/// Fails all awaited responses of a connection with the exception of a closed connection and
+	/// accepts no more awaited responses on it.
+	/// </summary>
+	/// <remarks>
+	/// The responses can no longer arrive, also not after the client has reconnected, because that
+	/// is a new connection. Both <see cref="Stop"/> and the end of a connection call this, so that a
+	/// request fails with the same exception, whichever of them comes first.
+	/// </remarks>
+	private static void FailAwaitedResponses(ClientContext clientContext)
+	{
 		lock (clientContext.AwaitedResponses)
 		{
 			clientContext.AreResponsesClosed = true;
@@ -861,9 +868,6 @@ public class MessagingCore
 			clientContext.AwaitedResponses.TrimExcess();
 		}
 	}
-
-	private static InvalidOperationException CreateConnectionClosedException() =>
-		new("The connection has been closed before a response was received.");
 
 	#endregion Connection methods
 

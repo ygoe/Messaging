@@ -187,29 +187,6 @@ the class summary or `Add` (and in `ITopicBuffer.Add` if it states the contract)
 existing time replaces that one, and `GetItems` with a start and an end time equal to item times
 includes those items.
 
-## 9: MessagingCore.Stop fails pending responses with the wrong exception
-
-- **Area:** `MessagingCore.Stop` (MessagingCore.cs:385-417), `RmpRouter.NotifyObserver`
-- **Severity:** Low: a documented exception type is not kept.
-
-`Stop` cancels the awaited responses of all server clients (`TrySetCanceledAsync`) and clears the
-dictionary, so they fail with `TaskCanceledException`. The README ("Error handling") and AGENTS.md
-promise an `InvalidOperationException` when the connection closes before the response arrives,
-which `OnConnectionClosed` implements. In `NotifyObserver` the cancellation falls through to the
-generic `catch` and becomes an `internalError` result.
-
-Expected: `InvalidOperationException`, as for any other closed connection. Actual:
-`TaskCanceledException`.
-
-Notes for the fix: let `Stop` close the connections and leave the pending responses to
-`OnConnectionClosed`, or fail them with the same exception there.
-
-**Decision:** pending responses fail with the same `InvalidOperationException` as in
-`OnConnectionClosed`, through one shared helper, so that both paths cannot diverge again. Whether
-`Stop` calls the helper itself or leaves it to `OnConnectionClosed` is up to the implementation, as
-long as no pending response stays incomplete after `Stop`. Test in `MessagingCoreShould` that a
-pending `SendWithResponse` fails with `InvalidOperationException` when the server stops.
-
 ## 10: Topic buffers for registered topics are created but never registered or disposed
 
 - **Area:** `RmpRouter.InitializeObserver` (RmpRouter.cs:1162-1205)
