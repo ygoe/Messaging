@@ -297,12 +297,16 @@ public sealed partial class RmpRouterShould
 	/// <remarks>
 	/// The observer loop of a client goes round once more after the client has disconnected while a
 	/// post to it waited for its confirmation. By then the client's notification CTS is disposed.
+	/// The loop ends on the thread pool after the disconnect, so the test waits for the router's
+	/// <see cref="RmpRouter.ObserverLoopEnded"/> callback.
 	/// </remarks>
 	[TestMethod]
 	public async Task EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost()
 	{
 		var logger = new ErrorCollectingLogger();
 		var router = new RmpRouter(logger: logger);
+		var observerLoopEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		router.ObserverLoopEnded = _ => observerLoopEnded.TrySetResult();
 		var client = router.GetClient();
 		var handlerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		await client.Observe(
@@ -322,8 +326,7 @@ public sealed partial class RmpRouterShould
 
 		await router.DisposeAsync();
 		await post.WaitAsync(WaitLimit, TestContext.CancellationToken);
-		// The observer loop ends on the thread pool after the disconnect
-		await Task.Delay(200, TestContext.CancellationToken);
+		await observerLoopEnded.Task.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		Assert.AreEqual("", string.Join(Environment.NewLine, logger.Errors));
 	}

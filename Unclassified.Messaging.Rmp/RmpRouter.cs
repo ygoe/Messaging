@@ -68,6 +68,12 @@ public class RmpRouter : IAsyncDisposable
 
 	private Task? serverTask;
 
+	/// <summary>
+	/// A callback for the unit tests that is called when the observer loop of a client has ended,
+	/// after an exception that ended it was logged.
+	/// </summary>
+	internal Action<ClientContext>? ObserverLoopEnded;
+
 	#endregion Private data
 
 	#region Constructors
@@ -255,7 +261,7 @@ public class RmpRouter : IAsyncDisposable
 		{
 			case ConnectionState.Connected:
 				logger?.LogInformation("Client is connected from: {Address}", clientContext.Connection.Address);
-				NotifyObserver(rmpClientContext).Forget(logger);
+				RunObserverLoop(rmpClientContext).Forget(logger);
 				break;
 			case ConnectionState.HandshakeComplete:
 				break;
@@ -285,6 +291,26 @@ public class RmpRouter : IAsyncDisposable
 	{
 		((RmpClientContext)clientContext).UpdateWatchdogReceiveTimer();
 		return Task.CompletedTask;
+	}
+
+	/// <summary>
+	/// Runs the observer loop of a client and logs an exception that ends it.
+	/// </summary>
+	/// <param name="observerClientContext">The connected client that is observing topics.</param>
+	private async Task RunObserverLoop(RmpClientContext observerClientContext)
+	{
+		try
+		{
+			await NotifyObserver(observerClientContext).ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Observer loop exception: {Message}", ex.Message);
+		}
+		finally
+		{
+			ObserverLoopEnded?.Invoke(observerClientContext);
+		}
 	}
 
 	/// <summary>

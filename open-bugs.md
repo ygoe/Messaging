@@ -40,27 +40,6 @@ race forces the order or states what it relies on.
 writers; the handler is looked up under the lock and called outside of it. If no test can force the
 order without a library hook, the fix goes without a race test, and the commit message says why.
 
-## 18: A test of the observer loop can pass although the loop logs an error
-
-- **Area:** `RmpRouterShould.EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost`, `RmpRouter.NotifyObserver`
-- **Severity:** Low: a weak test, not a library bug.
-
-The test checks that no error is logged after the observer has disconnected during a confirmed
-post. It waits a fixed 200 ms for the observer loop to end on the thread pool and then checks the
-absence of errors. Under load, an `ObjectDisposedException` that is logged later still lets the
-test pass, so it would not reliably catch a regression of the fix it covers.
-
-Expected: the test waits for the end of the observer loop itself. Actual: it waits for a fixed time.
-
-Notes for the fix: the end of the loop is not observable from outside. It needs a hook in the
-router, e.g. a `protected virtual` method or an internal task that completes when
-`NotifyObserver` returns, which the test can await with `WaitLimit`. Adding it is a library change.
-
-**Decision:** add an internal hook to `RmpRouter` (an internal callback or task, visible to the
-tests through `InternalsVisibleTo`) that signals when `NotifyObserver` returns; no public or
-protected API. The test awaits it with `WaitLimit` instead of the fixed 200 ms and then checks that
-no error was logged.
-
 ## 19: The cancellation of a lock waiter that was already let in is untested
 
 - **Area:** `MultiStateLock.CancelWait` (the `!IsEntered` branch), `MultiStateLockShould`
