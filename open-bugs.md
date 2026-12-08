@@ -21,25 +21,6 @@ How to work on an entry:
   notes; apply it without asking again. Where the decision and the notes differ, the decision
   applies.
 
-## 7: RmpClient reads its handler dictionaries without a lock
-
-- **Area:** `RmpClient.CallPostHandler` (RmpClient.cs:955, 960), `RmpClient.OnConnection` (RmpClient.cs:729-730)
-- **Severity:** Medium: a race that can corrupt a `Dictionary` or throw.
-
-`CallPostHandler` reads `postHandlers` and `existHandlers` without a lock, and `OnConnection`
-clears them without a lock on disconnect. `SendObserveRequest`, `RestoreHandler` and `Unobserve`
-write them under a lock. A post that arrives while `Observe` or a restore adds a handler is a
-concurrent read and write of a `Dictionary`.
-
-Expected: all accesses are synchronized. Actual: two of them are not.
-
-Notes for the fix: lock in both places. A deterministic test is hard; per AGENTS.md, a test of a
-race forces the order or states what it relies on.
-
-**Decision:** as in the notes: `CallPostHandler` and `OnConnection` take the same locks as the
-writers; the handler is looked up under the lock and called outside of it. If no test can force the
-order without a library hook, the fix goes without a race test, and the commit message says why.
-
 ## 20: An unobserve during the restore of the observation does not stop its restore [skipped]
 
 - **Area:** `RmpClient.RestoreObservations`, `RmpClient.Unobserve`, `restoreObservations` and

@@ -789,8 +789,14 @@ public class RmpClient : IAsyncDisposable
 				break;
 			case ConnectionState.Disconnected:
 				logger?.LogInformation("Disconnected from router");
-				postHandlers.Clear();
-				existHandlers.Clear();
+				lock (postHandlers)
+				{
+					postHandlers.Clear();
+				}
+				lock (existHandlers)
+				{
+					existHandlers.Clear();
+				}
 				rmpClientContext.GoodBye();
 				currentClientContext = null;
 				break;
@@ -1078,24 +1084,14 @@ public class RmpClient : IAsyncDisposable
 				Progress = progressSender,
 				HistoryItems = (item as PostItemSet)?.Items
 			};
-			if ((item is PostItemSet || item.Exists == null) &&
-				postHandlers.TryGetValue(topic, out var postHandler))
-			{
-				result = await postHandler(postContext).ConfigureAwait(false);
-			}
-			else if (item is not PostItemSet && item.Exists != null &&
-				existHandlers.TryGetValue(topic, out var existHandler))
-			{
-				result = await existHandler(postContext).ConfigureAwait(false);
-			}
+			var topicHandlers = item is PostItemSet || item.Exists == null ?
+				postHandlers :
+				existHandlers;
+			var handler = GetHandler(topicHandlers, topic) ?? PostHandler;
+			if (handler != null)
+				result = await handler(postContext).ConfigureAwait(false);
 			else
-			{
-				var handler = PostHandler;
-				if (handler != null)
-					result = await handler(postContext).ConfigureAwait(false);
-				else
-					result = null;
-			}
+				result = null;
 			return new RmpMessage
 			{
 				Data = result
@@ -1119,6 +1115,21 @@ public class RmpClient : IAsyncDisposable
 				}
 				cts.Dispose();
 			}
+		}
+	}
+
+	/// <summary>
+	/// Looks up the handler of a topic in <see cref="postHandlers"/> or <see cref="existHandlers"/>
+	/// under the lock that their writers take.
+	/// </summary>
+	/// <returns>The handler of the topic, or null if none is registered.</returns>
+	private static PostHandlerDelegate? GetHandler(
+		Dictionary<string, PostHandlerDelegate> handlers,
+		string topic)
+	{
+		lock (handlers)
+		{
+			return handlers.GetValueOrDefault(topic);
 		}
 	}
 
