@@ -12,10 +12,10 @@ public sealed partial class RmpClientShould
 {
 	/// <summary>
 	/// Checks that an observation restored after a reconnect requests the history from the same
-	/// time before now as the original observation.
+	/// times before now and with the same counts as the original observation.
 	/// </summary>
 	/// <remarks>
-	/// The client reconnects after at least 500 ms, so a restored start time that equals the
+	/// The client reconnects after at least 500 ms, so a restored start or end time that equals the
 	/// original one shows that the client has kept the absolute time.
 	/// </remarks>
 	[TestMethod]
@@ -28,9 +28,13 @@ public sealed partial class RmpClientShould
 			port,
 			TestContext.CancellationToken);
 		var startTime = DateTime.UtcNow.AddHours(-1);
+		var endTime = DateTime.UtcNow.AddMinutes(-30);
 		await client.Observe(
 			"test.1",
 			startTime: startTime,
+			endTime: endTime,
+			startCount: 2,
+			endCount: 3,
 			cancellationToken: TestContext.CancellationToken);
 
 		router.DropClientConnections();
@@ -38,11 +42,10 @@ public sealed partial class RmpClientShould
 			.WaitForRequestAfterReconnect(request => request.Topic == "test.1")
 			.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
-		var restoredStartTime = RmpMessage.DeserializeDateTime(restoredRequest.Start);
-		Assert.IsNotNull(restoredStartTime);
-		double shiftSeconds = (restoredStartTime.Value - startTime).TotalSeconds;
-		Assert.IsGreaterThanOrEqualTo(0.4, shiftSeconds);
-		Assert.IsLessThan(10.0, shiftSeconds);
+		AssertShiftedByReconnect(startTime, RmpMessage.DeserializeDateTime(restoredRequest.Start));
+		AssertShiftedByReconnect(endTime, RmpMessage.DeserializeDateTime(restoredRequest.End));
+		Assert.AreEqual(2, restoredRequest.StartCount);
+		Assert.AreEqual(3, restoredRequest.EndCount);
 	}
 
 	/// <summary>
@@ -239,6 +242,17 @@ public sealed partial class RmpClientShould
 			.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		Assert.AreEqual(60, restoredRequest.Interval);
+	}
+
+	/// <summary>
+	/// Asserts that a restored time is later than the original time by about the reconnect delay.
+	/// </summary>
+	private static void AssertShiftedByReconnect(DateTime originalTime, DateTime? restoredTime)
+	{
+		Assert.IsNotNull(restoredTime);
+		double shiftSeconds = (restoredTime.Value - originalTime).TotalSeconds;
+		Assert.IsGreaterThanOrEqualTo(0.4, shiftSeconds);
+		Assert.IsLessThan(10.0, shiftSeconds);
 	}
 
 	/// <summary>

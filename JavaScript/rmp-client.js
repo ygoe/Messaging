@@ -565,9 +565,13 @@
 			if (isSet(options?.priority)) message.priority = +options.priority;
 			if (isSet(options?.exclusive)) message.exclusive = !!options.exclusive;
 			if (isSet(options?.requireAuth)) message.requireAuth = options.requireAuth + "";
+			let now = Date.now();
 			let relativeStart;
 			if (isSet(options?.startTime))
-				relativeStart = Date.now() - message.start;
+				relativeStart = now - message.start;
+			let relativeEnd;
+			if (isSet(options?.endTime))
+				relativeEnd = now - message.end;
 
 			// Register handler now because events may come in before the confirmation response
 			if (options?.handler)
@@ -579,7 +583,9 @@
 					setDesiredObservation({
 						topic: topic,
 						relativeStart: relativeStart,
+						relativeEnd: relativeEnd,
 						startCount: options?.startCount,
+						endCount: options?.endCount,
 						priority: options?.priority,
 						exclusive: options?.exclusive,
 						requireAuth: options?.requireAuth,
@@ -1178,9 +1184,14 @@
 					let startTime = observation.relativeStart ?
 						Date.now() - observation.relativeStart :
 						null;
+					let endTime = isSet(observation.relativeEnd) ?
+						Date.now() - observation.relativeEnd :
+						null;
 					let response = await instance.observe(observation.topic, {
 						startTime: startTime,
+						endTime: endTime,
 						startCount: observation.startCount,
+						endCount: observation.endCount,
 						priority: observation.priority,
 						exclusive: observation.exclusive,
 						requireAuth: observation.requireAuth,

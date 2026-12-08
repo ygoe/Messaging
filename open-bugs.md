@@ -40,26 +40,6 @@ race forces the order or states what it relies on.
 writers; the handler is looked up under the lock and called outside of it. If no test can force the
 order without a library hook, the fix goes without a race test, and the commit message says why.
 
-## 12: A restored observation does not request the same end of its history
-
-- **Area:** `RmpClient.ObserveData`, `RmpClient.Observe`, `RmpClient.RestoreObservations` (RmpClient.cs:47-66, 373-388, 766-776)
-- **Severity:** Low.
-
-`ObserveData` keeps the relative start time and the start count, but neither `EndTime` nor
-`EndCount`. An observation with an end time requests history up to now after a reconnect, and one
-with an end count requests none after the end.
-
-Expected: the restored request covers the same period as the original one, as for the start time.
-Actual: the end is lost.
-
-Notes for the fix: store the end like the start (relative to the request time). Extend
-`RmpClientShould.RequestSameHistoryPeriodWhenRestoringObservation` or add a sibling test. Check the
-JavaScript client for the same gap.
-
-**Decision:** `ObserveData` stores the end time relative to the request time, like the start, and
-the end count; the restore requests the same period shifted to the restore time. The JavaScript
-client has the same gap (it stores neither `endTime` nor `endCount`) and gets the same fix.
-
 ## 18: A test of the observer loop can pass although the loop logs an error
 
 - **Area:** `RmpRouterShould.EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost`, `RmpRouter.NotifyObserver`

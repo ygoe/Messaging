@@ -74,7 +74,14 @@ public class RmpClient : IAsyncDisposable
 		/// </summary>
 		public long RelativeStart;
 
+		/// <summary>
+		/// The time in milliseconds that the requested history ends before the observe request,
+		/// or null for no end time.
+		/// </summary>
+		public long? RelativeEnd;
+
 		public int StartCount;
+		public int EndCount;
 		public int Priority;
 		public bool Exclusive;
 		public string? Auth;
@@ -82,6 +89,9 @@ public class RmpClient : IAsyncDisposable
 
 		public DateTime? StartTime =>
 			RelativeStart != 0 ? DateTime.UtcNow.AddMilliseconds(-RelativeStart) : null;
+
+		public DateTime? EndTime =>
+			RelativeEnd != null ? DateTime.UtcNow.AddMilliseconds(-(long)RelativeEnd) : null;
 	}
 
 	#endregion Private data
@@ -384,9 +394,13 @@ public class RmpClient : IAsyncDisposable
 			Exclusive = exclusive,
 			RequireAuth = auth
 		};
+		var now = DateTime.UtcNow;
 		long relativeStart = 0;
 		if (startTime != null)
-			relativeStart = (long)(DateTime.UtcNow - (DateTime)startTime).TotalMilliseconds;
+			relativeStart = (long)(now - (DateTime)startTime).TotalMilliseconds;
+		long? relativeEnd = null;
+		if (endTime != null)
+			relativeEnd = (long)(now - (DateTime)endTime).TotalMilliseconds;
 		var response = await SendObserveRequest(message, postHandlers, topic, handler, cancellationToken)
 			.ConfigureAwait(false);
 		if (autoRestore && response.Handle != null)
@@ -396,7 +410,9 @@ public class RmpClient : IAsyncDisposable
 				{
 					Topic = topic,
 					RelativeStart = relativeStart,
+					RelativeEnd = relativeEnd,
 					StartCount = startCount,
+					EndCount = endCount,
 					Priority = priority,
 					Exclusive = exclusive,
 					Auth = auth,
@@ -844,7 +860,9 @@ public class RmpClient : IAsyncDisposable
 				await Observe(
 					observation.Topic,
 					startTime: observation.StartTime,
+					endTime: observation.EndTime,
 					startCount: observation.StartCount,
+					endCount: observation.EndCount,
 					priority: observation.Priority,
 					exclusive: observation.Exclusive,
 					auth: observation.Auth,
