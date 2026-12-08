@@ -40,7 +40,7 @@ race forces the order or states what it relies on.
 writers; the handler is looked up under the lock and called outside of it. If no test can force the
 order without a library hook, the fix goes without a race test, and the commit message says why.
 
-## 20: An unobserve during the restore of the observation does not stop its restore
+## 20: An unobserve during the restore of the observation does not stop its restore [skipped]
 
 - **Area:** `RmpClient.RestoreObservations`, `RmpClient.Unobserve`, `restoreObservations` and
   `unobserve` in `rmp-client.js`
@@ -60,3 +60,8 @@ once more after the next reconnect.
 Notes for the fix: `Unobserve` by topic could also remove desired observations of that topic whose
 handle is not set yet, or the restore could check whether an unobserve of the topic happened since
 it sent the request.
+
+**Skipped:** the entry was found during an unattended fix run and has no maintainer decision. The
+notes name two different approaches, and choosing one needs a decision: removing pending
+observations by topic in `Unobserve` would also drop other observations of the same topic, and
+tracking unobserves during a restore adds state to both clients.
