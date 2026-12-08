@@ -51,6 +51,8 @@
 		let desiredConnection = false;
 		let desiredUri = null;
 		const desiredObservations = [];
+		// The router returns no handle for an existence observation and unobserves it by its topic
+		const desiredExistenceObservations = new Map();
 		let desiredWatchdogSendInterval;
 		let isReconnecting = false;
 		let reconnectSuspended = false;
@@ -339,6 +341,7 @@
 			desiredConnection = false;
 			desiredUri = undefined;
 			desiredObservations.length = 0;
+			desiredExistenceObservations.clear();
 			isReconnecting = false;
 			reconnectPending = false;
 			clearTimeout(reconnectTimeout);
@@ -621,11 +624,14 @@
 
 			let promise = sendWithResponse(message);
 			promise.then(response => {
-				if (options?.autoRestore !== false && response.added) {
-					desiredObservations.push({
+				// Kept whether the router has added it or not: the router does not add it again when
+				// the client already observes the existence of the topic, e.g. without autoRestore
+				if (options?.autoRestore !== false) {
+					let previousObservation = desiredExistenceObservations.get(topic);
+					desiredExistenceObservations.set(topic, {
 						topic: topic,
 						existence: true,
-						handler: options?.handler
+						handler: options?.handler ?? previousObservation?.handler
 					});
 				}
 			}, () => {
@@ -689,11 +695,7 @@
 
 			let promise = sendWithResponse(message);
 			promise.then(response => {
-				if (response.removed) {
-					let index = desiredObservations.findIndex(o => o.topic == topic && o.existence == true);
-					if (index >= 0)
-						desiredObservations.splice(index, 1);
-				}
+				desiredExistenceObservations.delete(topic);
 				existHandlers.delete(topic);
 			}, () => { });
 			return promise;
@@ -1100,6 +1102,7 @@
 
 		function forgetConnect() {
 			desiredObservations.length = 0;
+			desiredExistenceObservations.clear();
 			if (connectPromise) {
 				connectPromise.reject(new Error("Connection closed."));
 				connectPromise = undefined;
@@ -1155,7 +1158,7 @@
 			desiredObservations.forEach(o => {
 				o.handle = undefined;
 			});
-			let observations = desiredObservations.concat();
+			let observations = desiredObservations.concat([...desiredExistenceObservations.values()]);
 			let results = await Promise.all(observations.map(restoreObservation));
 			return results.every(isRestored => isRestored);
 		}
@@ -1197,9 +1200,7 @@
 			}
 			catch (error) {
 				if (error instanceof RemoteError) {
-					let index = desiredObservations.indexOf(observation);
-					if (index >= 0)
-						desiredObservations.splice(index, 1);
+					removeDesiredObservation(observation);
 					console.warn(
 						`Router rejected the restore of the observation of topic "${observation.topic}", it is no longer restored.`,
 						error);
@@ -1210,6 +1211,21 @@
 						error);
 				}
 				return false;
+			}
+		}
+
+		// Removes a desired observation, unless an existence observation has been replaced by a newer
+		// one of its topic in the meantime.
+		//
+		// observation (object): The desired observation.
+		function removeDesiredObservation(observation) {
+			if (!observation.existence) {
+				let index = desiredObservations.indexOf(observation);
+				if (index >= 0)
+					desiredObservations.splice(index, 1);
+			}
+			else if (desiredExistenceObservations.get(observation.topic) === observation) {
+				desiredExistenceObservations.delete(observation.topic);
 			}
 		}
 

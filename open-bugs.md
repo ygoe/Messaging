@@ -60,33 +60,6 @@ JavaScript client for the same gap.
 the end count; the restore requests the same period shifted to the restore time. The JavaScript
 client has the same gap (it stores neither `endTime` nor `endCount`) and gets the same fix.
 
-## 13: Existence observations are never restored after a reconnect
-
-- **Area:** `RmpClient.ObserveExists` (RmpClient.cs:421), `RmpRouter.OnObserve`
-- **Severity:** Medium: documented restore behaviour does not work for existence observations.
-
-`ObserveExists` stores the observation for the restore only if the response has a `Handle`. The
-router answers an existence observe with `Added` only, without a handle, so the observation is
-never stored and never restored. `RestoreObservations` has code for existence observations that
-therefore never runs.
-
-Steps to reproduce: a TCP client calls `ObserveExists`, the router drops the connection (see
-`RequestRecordingRouter` in `RmpClientShould.Restore.cs`); after the reconnect, no observe request
-with `existsTopic` arrives.
-
-Expected: the existence observation is restored. Actual: it is not.
-
-Notes for the fix: either the router returns a handle for existence observations (a protocol
-change), or the client keys existence observations by topic. Check the JavaScript client.
-
-**Decision:** no protocol change. The router keeps existence observations by topic without a
-handle and unobserves them by topic, so `RmpClient` keeps its desired existence observations in a
-separate collection keyed by topic, stores one on every successful `ObserveExists` with
-`autoRestore` (whether `Added` is true or not), removes it in `UnobserveExists`, and restores them
-after a reconnect. `rmp-client.js` stores them only when `response.added` is true; it gets the same
-keying by topic and the same condition. The restore of existence observations follows the decision
-of entry 4.
-
 ## 18: A test of the observer loop can pass although the loop logs an error
 
 - **Area:** `RmpRouterShould.EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost`, `RmpRouter.NotifyObserver`
@@ -151,3 +124,18 @@ once more after the next reconnect.
 Notes for the fix: `Unobserve` by topic could also remove desired observations of that topic whose
 handle is not set yet, or the restore could check whether an unobserve of the topic happened since
 it sent the request.
+
+## 21: RmpClient.UnobserveExists keeps the existence handler of the topic
+
+- **Area:** `RmpClient.UnobserveExists`, `RmpRouter.OnUnobserve`
+- **Severity:** Low.
+
+`UnobserveExists` removes the handler from `existHandlers` only if the response has a `Topic`. The
+router answers an existence unobserve with `Removed` only, without a topic, so the handler stays
+registered until the connection closes. A later `ObserveExists` of the topic without a handler
+calls the old handler again. `unobserveExists` in `rmp-client.js` removes the handler by the
+requested topic.
+
+Expected: the handler is removed after a successful `UnobserveExists`. Actual: it stays.
+
+Notes for the fix: remove the handler by the requested topic, as the JavaScript client does.

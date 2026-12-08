@@ -86,7 +86,7 @@ A topic is a name like `sensors.temperature`; the router does not interpret its 
 - **Authorization:** With `auth`, the observer only sees posts of clients that have this authorization, as decided by the router. Since the router does not know who posted a buffered item, such an observer gets no history: if it requests history, its handler is called once with an empty list.
 - **Reconnect:** By default, the client repeats its observe requests after a reconnect (`autoRestore`). An observation stays desired until it is unobserved: if its restore fails, e.g. because the connection drops again, the next reconnect repeats it. Only when the router answers the restored request with an error does the client drop the observation and log a warning.
 
-`ObserveExists` notifies a client when an observer of a topic appears or disappears.
+`ObserveExists` notifies a client when an observer of a topic appears or disappears. The client restores it after a reconnect like an observation, keyed by its topic until `UnobserveExists`.
 
 ### Post
 

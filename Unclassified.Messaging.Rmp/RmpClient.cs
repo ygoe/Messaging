@@ -32,6 +32,15 @@ public class RmpClient : IAsyncDisposable
 	private readonly MessagingCore client;
 	private readonly ILogger? logger;
 	private readonly List<ObserveData> desiredObservations = [];
+
+	/// <summary>
+	/// The existence observations to restore after a reconnect, by topic.
+	/// </summary>
+	/// <remarks>
+	/// The router returns no handle for an existence observation and unobserves it by its topic.
+	/// </remarks>
+	private readonly Dictionary<string, ObserveData> desiredExistenceObservations = [];
+
 	private readonly Dictionary<string, PostHandlerDelegate> postHandlers = [];
 	private readonly Dictionary<string, PostHandlerDelegate> existHandlers = [];
 	private readonly Dictionary<long, CancellationTokenSource> activePostCancellations = [];
@@ -427,17 +436,8 @@ public class RmpClient : IAsyncDisposable
 		};
 		var response = await SendObserveRequest(message, existHandlers, topic, handler, cancellationToken)
 			.ConfigureAwait(false);
-		if (autoRestore && response.Handle != null)
-		{
-			SetDesiredObservation(
-				new ObserveData
-				{
-					Topic = topic,
-					Existence = true,
-					Handler = handler
-				},
-				(long)response.Handle);
-		}
+		if (autoRestore)
+			SetDesiredExistenceObservation(topic, handler);
 		return response;
 	}
 
@@ -527,6 +527,31 @@ public class RmpClient : IAsyncDisposable
 	}
 
 	/// <summary>
+	/// Keeps an existence observation for the restore after a reconnect.
+	/// </summary>
+	/// <param name="topic">The topic whose observer existence is observed.</param>
+	/// <param name="handler">The handler of the topic, or null to keep the handler of the existing
+	///   existence observation of the topic.</param>
+	/// <remarks>
+	/// The observation is kept whether the router has added it or not: the router does not add it
+	/// again when the client already observes the existence of the topic, e.g. without automatic
+	/// restore.
+	/// </remarks>
+	private void SetDesiredExistenceObservation(string topic, PostHandlerDelegate? handler)
+	{
+		lock (desiredExistenceObservations)
+		{
+			desiredExistenceObservations.TryGetValue(topic, out var previousObservation);
+			desiredExistenceObservations[topic] = new ObserveData
+			{
+				Topic = topic,
+				Existence = true,
+				Handler = handler ?? previousObservation?.Handler
+			};
+		}
+	}
+
+	/// <summary>
 	/// Sends an unobserve request to the router and waits for the response.
 	/// </summary>
 	/// <param name="topic">The topic (pattern) to stop observing.</param>
@@ -608,12 +633,9 @@ public class RmpClient : IAsyncDisposable
 			ExistsTopic = topic
 		};
 		var response = (RmpMessage)await client.SendWithResponse(message, cancellationToken: cancellationToken).ConfigureAwait(false);
-		if (response.Handle != null)
+		lock (desiredExistenceObservations)
 		{
-			lock (desiredObservations)
-			{
-				desiredObservations.RemoveAll(o => o.Handle == response.Handle);
-			}
+			desiredExistenceObservations.Remove(topic);
 		}
 		if (!string.IsNullOrWhiteSpace(response.Topic))
 		{
@@ -793,6 +815,10 @@ public class RmpClient : IAsyncDisposable
 			}
 			observations = [.. desiredObservations];
 		}
+		lock (desiredExistenceObservations)
+		{
+			observations.AddRange(desiredExistenceObservations.Values);
+		}
 		bool[] areRestored = await Task.WhenAll(observations.Select(RestoreObservation))
 			.ConfigureAwait(false);
 		var state = areRestored.All(isRestored => isRestored) ?
@@ -832,10 +858,7 @@ public class RmpClient : IAsyncDisposable
 		}
 		catch (RemoteException ex)
 		{
-			lock (desiredObservations)
-			{
-				desiredObservations.Remove(observation);
-			}
+			RemoveDesiredObservation(observation);
 			logger?.LogWarning(
 				ex,
 				"Router rejected the restore of the observation of topic \"{Topic}\", it is no longer restored: {Error}",
@@ -850,6 +873,27 @@ public class RmpClient : IAsyncDisposable
 				"Observation of topic \"{Topic}\" could not be restored after a client reconnect",
 				observation.Topic);
 			return false;
+		}
+	}
+
+	/// <summary>
+	/// Removes a desired observation, unless an existence observation has been replaced by a newer
+	/// one of its topic in the meantime.
+	/// </summary>
+	private void RemoveDesiredObservation(ObserveData observation)
+	{
+		if (!observation.Existence)
+		{
+			lock (desiredObservations)
+			{
+				desiredObservations.Remove(observation);
+			}
+			return;
+		}
+		lock (desiredExistenceObservations)
+		{
+			if (desiredExistenceObservations.GetValueOrDefault(observation.Topic) == observation)
+				desiredExistenceObservations.Remove(observation.Topic);
 		}
 	}
 

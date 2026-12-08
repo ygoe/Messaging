@@ -80,6 +80,38 @@ public sealed partial class RmpClientShould
 	}
 
 	/// <summary>
+	/// Checks that an existence observation is restored after a reconnect, also when the router
+	/// did not add it because the client already observed the existence of the topic.
+	/// </summary>
+	[TestMethod]
+	[DataRow(false)]
+	[DataRow(true)]
+	public async Task RestoreExistenceObservation(bool isAlreadyObserved)
+	{
+		await using var router = new RequestRecordingRouter();
+		int port = StartLoopbackServer(router);
+		await using var client = await ConnectLoopbackClient(
+			new RmpClient(),
+			port,
+			TestContext.CancellationToken);
+		if (isAlreadyObserved)
+		{
+			await client.ObserveExists(
+				"test.1",
+				autoRestore: false,
+				cancellationToken: TestContext.CancellationToken);
+		}
+		await client.ObserveExists("test.1", cancellationToken: TestContext.CancellationToken);
+
+		router.DropClientConnections();
+		var restoredRequest = await router
+			.WaitForRequestAfterReconnect(request => request.ExistsTopic == "test.1")
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.AreEqual(RmpMessage.Actions.Observe, restoredRequest.Action);
+	}
+
+	/// <summary>
 	/// Checks that a reconnect restores no observation that was requested without automatic
 	/// restore, or that was unobserved.
 	/// </summary>
@@ -90,9 +122,11 @@ public sealed partial class RmpClientShould
 	/// the ping.
 	/// </remarks>
 	[TestMethod]
-	[DataRow(false)]
-	[DataRow(true)]
-	public async Task RestoreOnlyDesiredObservations(bool isUnobserved)
+	[DataRow(false, false)]
+	[DataRow(true, false)]
+	[DataRow(false, true)]
+	[DataRow(true, true)]
+	public async Task RestoreOnlyDesiredObservations(bool isUnobserved, bool isExistence)
 	{
 		await using var router = new RequestRecordingRouter();
 		int port = StartLoopbackServer(router);
@@ -100,23 +134,23 @@ public sealed partial class RmpClientShould
 			new RmpClient(),
 			port,
 			TestContext.CancellationToken);
-		await client.Observe("test.keep", cancellationToken: TestContext.CancellationToken);
+		await Observe(client, "test.keep", isExistence, true, TestContext.CancellationToken);
 		if (isUnobserved)
 		{
-			await client.Observe("test.drop", cancellationToken: TestContext.CancellationToken);
-			await client.Unobserve("test.drop", TestContext.CancellationToken);
+			await Observe(client, "test.drop", isExistence, true, TestContext.CancellationToken);
+			if (isExistence)
+				await client.UnobserveExists("test.drop", TestContext.CancellationToken);
+			else
+				await client.Unobserve("test.drop", TestContext.CancellationToken);
 		}
 		else
 		{
-			await client.Observe(
-				"test.drop",
-				autoRestore: false,
-				cancellationToken: TestContext.CancellationToken);
+			await Observe(client, "test.drop", isExistence, false, TestContext.CancellationToken);
 		}
 
 		router.DropClientConnections();
 		await router
-			.WaitForRequestAfterReconnect(request => request.Topic == "test.keep")
+			.WaitForRequestAfterReconnect(request => GetTopic(request) == "test.keep")
 			.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		await client.Ping(cancellationToken: TestContext.CancellationToken);
 
@@ -128,7 +162,9 @@ public sealed partial class RmpClientShould
 	/// restored after the next reconnect.
 	/// </summary>
 	[TestMethod]
-	public async Task RestoreObservationAgainWhenConnectionDropsDuringRestore()
+	[DataRow(false)]
+	[DataRow(true)]
+	public async Task RestoreObservationAgainWhenConnectionDropsDuringRestore(bool isExistence)
 	{
 		await using var router = new RequestRecordingRouter();
 		int port = StartLoopbackServer(router);
@@ -136,12 +172,12 @@ public sealed partial class RmpClientShould
 			new RmpClient(),
 			port,
 			TestContext.CancellationToken);
-		await client.Observe("test.1", cancellationToken: TestContext.CancellationToken);
+		await Observe(client, "test.1", isExistence, true, TestContext.CancellationToken);
 		router.FailFirstRestore("test.1", isRejected: false);
 
 		router.DropClientConnections();
 		var restoredRequest = await router
-			.WaitForRequestAfterReconnect(request => request.Topic == "test.1")
+			.WaitForRequestAfterReconnect(request => GetTopic(request) == "test.1")
 			.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		Assert.AreEqual(RmpMessage.Actions.Observe, restoredRequest.Action);
@@ -156,7 +192,9 @@ public sealed partial class RmpClientShould
 	/// received all restored observations by the time that it answers the ping.
 	/// </remarks>
 	[TestMethod]
-	public async Task ForgetObservationWhenRouterRejectsItsRestore()
+	[DataRow(false)]
+	[DataRow(true)]
+	public async Task ForgetObservationWhenRouterRejectsItsRestore(bool isExistence)
 	{
 		await using var router = new RequestRecordingRouter();
 		int port = StartLoopbackServer(router);
@@ -165,15 +203,15 @@ public sealed partial class RmpClientShould
 			new RmpClient(logger: logger),
 			port,
 			TestContext.CancellationToken);
-		await client.Observe("test.keep", cancellationToken: TestContext.CancellationToken);
-		await client.Observe("test.rejected", cancellationToken: TestContext.CancellationToken);
+		await Observe(client, "test.keep", isExistence, true, TestContext.CancellationToken);
+		await Observe(client, "test.rejected", isExistence, true, TestContext.CancellationToken);
 		router.FailFirstRestore("test.rejected", isRejected: true);
 
 		router.DropClientConnections();
 		string warning = await logger.FirstWarning.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		router.DropClientConnections();
 		await router
-			.WaitForRequestAfterReconnect(request => request.Topic == "test.keep")
+			.WaitForRequestAfterReconnect(request => GetTopic(request) == "test.keep")
 			.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		await client.Ping(cancellationToken: TestContext.CancellationToken);
 
@@ -202,6 +240,24 @@ public sealed partial class RmpClientShould
 
 		Assert.AreEqual(60, restoredRequest.Interval);
 	}
+
+	/// <summary>
+	/// Observes a topic, or the existence of its observers.
+	/// </summary>
+	private static Task<RmpMessage> Observe(
+		RmpClient client,
+		string topic,
+		bool isExistence,
+		bool autoRestore,
+		CancellationToken cancellationToken) =>
+		isExistence ?
+			client.ObserveExists(topic, autoRestore, cancellationToken: cancellationToken) :
+			client.Observe(topic, autoRestore: autoRestore, cancellationToken: cancellationToken);
+
+	/// <summary>
+	/// Returns the topic of a request, or its existence topic.
+	/// </summary>
+	private static string? GetTopic(RmpMessage request) => request.Topic ?? request.ExistsTopic;
 
 	/// <summary>
 	/// A router that records the requests it receives and can drop the connections of its clients.
@@ -240,8 +296,9 @@ public sealed partial class RmpClientShould
 		}
 
 		/// <summary>
-		/// Lets the first observe request for the topic after a reconnect fail, either by an error
-		/// response or by closing the connection without a response.
+		/// Lets the first observe request for the topic, or for the existence of its observers, after
+		/// a reconnect fail, either by an error response or by closing the connection without a
+		/// response.
 		/// </summary>
 		public void FailFirstRestore(string topic, bool isRejected)
 		{
@@ -270,14 +327,14 @@ public sealed partial class RmpClientShould
 		}
 
 		/// <summary>
-		/// Returns the topics of the requests that the router has received after
+		/// Returns the topics or existence topics of the requests that the router has received after
 		/// <see cref="DropClientConnections"/>.
 		/// </summary>
 		public List<string?> GetTopicsAfterReconnect()
 		{
 			lock (sync)
 			{
-				return requestsAfterReconnect.Select(request => request.Topic).ToList();
+				return requestsAfterReconnect.Select(GetTopic).ToList();
 			}
 		}
 
@@ -308,7 +365,7 @@ public sealed partial class RmpClientShould
 				isFailing =
 					isAfterReconnect &&
 					request.Action == RmpMessage.Actions.Observe &&
-					request.Topic == failingRestoreTopic;
+					GetTopic(request) == failingRestoreTopic;
 				if (isFailing)
 				{
 					failingRestoreTopic = null;
