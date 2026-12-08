@@ -573,8 +573,7 @@
 			let promise = sendWithResponse(message);
 			promise.then(response => {
 				if (options?.autoRestore !== false && isSet(response.handle)) {
-					desiredObservations.push({
-						handle: response.handle,
+					setDesiredObservation({
 						topic: topic,
 						relativeStart: relativeStart,
 						startCount: options?.startCount,
@@ -582,7 +581,7 @@
 						exclusive: options?.exclusive,
 						requireAuth: options?.requireAuth,
 						handler: options?.handler
-					});
+					}, response.handle);
 				}
 			}, () => {
 				// Revert registration
@@ -1151,28 +1150,83 @@
 		//
 		// Returns true if all observations are successful or there were none, false if some failed.
 		async function restoreObservations() {
+			// The router counts the handles per connection, so a handle of an earlier connection can
+			// belong to another observation on the current one.
+			desiredObservations.forEach(o => {
+				o.handle = undefined;
+			});
 			let observations = desiredObservations.concat();
-			desiredObservations.length = 0;
-			let promises = observations.map(o => !o.existence ?
-				instance.observe(o.topic, {
-					startTime: (o.relativeStart ? Date.now() - o.relativeStart : null),
-					startCount: o.startCount,
-					priority: o.priority,
-					exclusive: o.exclusive,
-					requireAuth: o.requireAuth,
-					handler: o.handler
-				}) :
-				instance.observeExists(o.topic, {
-					handler: o.handler
-				}));
+			let results = await Promise.all(observations.map(restoreObservation));
+			return results.every(isRestored => isRestored);
+		}
+
+		// Sends the observe request of a desired observation again after a reconnect.
+		//
+		// An observation stays desired when its restore fails for any other reason than an error
+		// response of the router, e.g. because the connection dropped again, so that the next
+		// reconnect restores it.
+		//
+		// observation (object): The desired observation.
+		//
+		// Returns true if the observation was restored, false if not.
+		async function restoreObservation(observation) {
 			try {
-				await Promise.all(promises);
+				if (!observation.existence) {
+					let startTime = observation.relativeStart ?
+						Date.now() - observation.relativeStart :
+						null;
+					let response = await instance.observe(observation.topic, {
+						startTime: startTime,
+						startCount: observation.startCount,
+						priority: observation.priority,
+						exclusive: observation.exclusive,
+						requireAuth: observation.requireAuth,
+						autoRestore: false,
+						handler: observation.handler
+					});
+					if (isSet(response.handle))
+						setDesiredObservation(observation, response.handle);
+				}
+				else {
+					await instance.observeExists(observation.topic, {
+						autoRestore: false,
+						handler: observation.handler
+					});
+				}
 				return true;
 			}
-			catch {
-				console.error("Some observations could not be restored after a client reconnect.", promises);
+			catch (error) {
+				if (error instanceof RemoteError) {
+					let index = desiredObservations.indexOf(observation);
+					if (index >= 0)
+						desiredObservations.splice(index, 1);
+					console.warn(
+						`Router rejected the restore of the observation of topic "${observation.topic}", it is no longer restored.`,
+						error);
+				}
+				else {
+					console.error(
+						`Observation of topic "${observation.topic}" could not be restored after a client reconnect.`,
+						error);
+				}
 				return false;
 			}
+		}
+
+		// Keeps an observation for the restore after a reconnect under its handle on the current
+		// connection, in place of any other observation with the same handle.
+		//
+		// observation (object): The observation, new or restored.
+		// handle (int): The handle that the router has returned for the observation.
+		function setDesiredObservation(observation, handle) {
+			for (let index = desiredObservations.length - 1; index >= 0; index--) {
+				let other = desiredObservations[index];
+				if (other !== observation && other.handle === handle)
+					desiredObservations.splice(index, 1);
+			}
+			observation.handle = handle;
+			if (!desiredObservations.includes(observation))
+				desiredObservations.push(observation);
 		}
 
 		function updateWatchdogSendTimer() {

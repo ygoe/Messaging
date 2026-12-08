@@ -31,7 +31,7 @@ public class RmpClient : IAsyncDisposable
 
 	private readonly MessagingCore client;
 	private readonly ILogger? logger;
-	private readonly Dictionary<long, ObserveData> desiredObservations = [];
+	private readonly List<ObserveData> desiredObservations = [];
 	private readonly Dictionary<string, PostHandlerDelegate> postHandlers = [];
 	private readonly Dictionary<string, PostHandlerDelegate> existHandlers = [];
 	private readonly Dictionary<long, CancellationTokenSource> activePostCancellations = [];
@@ -44,8 +44,18 @@ public class RmpClient : IAsyncDisposable
 	/// </summary>
 	private int desiredWatchdogSendInterval;
 
-	private record ObserveData
+	private sealed class ObserveData
 	{
+		/// <summary>
+		/// The handle of the observation on the current connection, or null while it is not
+		/// restored on it.
+		/// </summary>
+		/// <remarks>
+		/// The router counts the handles per connection, so a handle of an earlier connection can
+		/// belong to another observation on the current one.
+		/// </remarks>
+		public long? Handle;
+
 		public required string Topic;
 		public bool Existence;
 
@@ -372,9 +382,8 @@ public class RmpClient : IAsyncDisposable
 			.ConfigureAwait(false);
 		if (autoRestore && response.Handle != null)
 		{
-			lock (desiredObservations)
-			{
-				desiredObservations[(long)response.Handle] = new ObserveData
+			SetDesiredObservation(
+				new ObserveData
 				{
 					Topic = topic,
 					RelativeStart = relativeStart,
@@ -383,8 +392,8 @@ public class RmpClient : IAsyncDisposable
 					Exclusive = exclusive,
 					Auth = auth,
 					Handler = handler
-				};
-			}
+				},
+				(long)response.Handle);
 		}
 		return response;
 	}
@@ -420,15 +429,14 @@ public class RmpClient : IAsyncDisposable
 			.ConfigureAwait(false);
 		if (autoRestore && response.Handle != null)
 		{
-			lock (desiredObservations)
-			{
-				desiredObservations[(long)response.Handle] = new ObserveData
+			SetDesiredObservation(
+				new ObserveData
 				{
 					Topic = topic,
 					Existence = true,
 					Handler = handler
-				};
-			}
+				},
+				(long)response.Handle);
 		}
 		return response;
 	}
@@ -502,6 +510,23 @@ public class RmpClient : IAsyncDisposable
 	}
 
 	/// <summary>
+	/// Keeps an observation for the restore after a reconnect under its handle on the current
+	/// connection, in place of any other observation with the same handle.
+	/// </summary>
+	/// <param name="observation">The observation, new or restored.</param>
+	/// <param name="handle">The handle that the router has returned for the observation.</param>
+	private void SetDesiredObservation(ObserveData observation, long handle)
+	{
+		lock (desiredObservations)
+		{
+			desiredObservations.RemoveAll(o => o != observation && o.Handle == handle);
+			observation.Handle = handle;
+			if (!desiredObservations.Contains(observation))
+				desiredObservations.Add(observation);
+		}
+	}
+
+	/// <summary>
 	/// Sends an unobserve request to the router and waits for the response.
 	/// </summary>
 	/// <param name="topic">The topic (pattern) to stop observing.</param>
@@ -521,7 +546,7 @@ public class RmpClient : IAsyncDisposable
 		{
 			lock (desiredObservations)
 			{
-				desiredObservations.Remove((long)response.Handle);
+				desiredObservations.RemoveAll(o => o.Handle == response.Handle);
 			}
 		}
 		if (!string.IsNullOrWhiteSpace(response.Topic))
@@ -554,7 +579,7 @@ public class RmpClient : IAsyncDisposable
 		{
 			lock (desiredObservations)
 			{
-				desiredObservations.Remove((long)response.Handle);
+				desiredObservations.RemoveAll(o => o.Handle == response.Handle);
 			}
 		}
 		if (!string.IsNullOrWhiteSpace(response.Topic))
@@ -587,7 +612,7 @@ public class RmpClient : IAsyncDisposable
 		{
 			lock (desiredObservations)
 			{
-				desiredObservations.Remove((long)response.Handle);
+				desiredObservations.RemoveAll(o => o.Handle == response.Handle);
 			}
 		}
 		if (!string.IsNullOrWhiteSpace(response.Topic))
@@ -762,29 +787,69 @@ public class RmpClient : IAsyncDisposable
 		List<ObserveData> observations;
 		lock (desiredObservations)
 		{
-			observations = [.. desiredObservations.Values];
-			desiredObservations.Clear();
+			foreach (var observation in desiredObservations)
+			{
+				observation.Handle = null;
+			}
+			observations = [.. desiredObservations];
 		}
-		var tasks = observations
-			.Select(o => !o.Existence ?
-				Observe(
-					o.Topic,
-					startTime: o.StartTime,
-					startCount: o.StartCount,
-					priority: o.Priority,
-					exclusive: o.Exclusive,
-					auth: o.Auth,
-					handler: o.Handler) :
-				ObserveExists(o.Topic, handler: o.Handler));
+		bool[] areRestored = await Task.WhenAll(observations.Select(RestoreObservation))
+			.ConfigureAwait(false);
+		var state = areRestored.All(isRestored => isRestored) ?
+			ConnectionState.Restored :
+			ConnectionState.PartiallyRestored;
+		await OnConnection(state, clientContext).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Sends the observe request of a desired observation again after a reconnect.
+	/// </summary>
+	/// <returns>true if the observation was restored; otherwise, false.</returns>
+	/// <remarks>
+	/// An observation stays desired when its restore fails for any other reason than an error
+	/// response of the router, e.g. because the connection dropped again, so that the next
+	/// reconnect restores it.
+	/// </remarks>
+	private async Task<bool> RestoreObservation(ObserveData observation)
+	{
 		try
 		{
-			await Task.WhenAll(tasks).ConfigureAwait(false);
-			await OnConnection(ConnectionState.Restored, clientContext).ConfigureAwait(false);
+			var response = !observation.Existence ?
+				await Observe(
+					observation.Topic,
+					startTime: observation.StartTime,
+					startCount: observation.StartCount,
+					priority: observation.Priority,
+					exclusive: observation.Exclusive,
+					auth: observation.Auth,
+					autoRestore: false,
+					handler: observation.Handler).ConfigureAwait(false) :
+				await ObserveExists(observation.Topic, autoRestore: false, handler: observation.Handler)
+					.ConfigureAwait(false);
+			if (response.Handle != null)
+				SetDesiredObservation(observation, (long)response.Handle);
+			return true;
+		}
+		catch (RemoteException ex)
+		{
+			lock (desiredObservations)
+			{
+				desiredObservations.Remove(observation);
+			}
+			logger?.LogWarning(
+				ex,
+				"Router rejected the restore of the observation of topic \"{Topic}\", it is no longer restored: {Error}",
+				observation.Topic,
+				ex.Message);
+			return false;
 		}
 		catch (Exception ex)
 		{
-			logger?.LogError(ex, "Some observations could not be restored after a client reconnect");
-			await OnConnection(ConnectionState.PartiallyRestored, clientContext).ConfigureAwait(false);
+			logger?.LogError(
+				ex,
+				"Observation of topic \"{Topic}\" could not be restored after a client reconnect",
+				observation.Topic);
+			return false;
 		}
 	}
 

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Infrastructure;
 using Unclassified.Messaging.Rmp;
@@ -123,6 +124,64 @@ public sealed partial class RmpClientShould
 	}
 
 	/// <summary>
+	/// Checks that an observation whose restore ended because the connection dropped again is
+	/// restored after the next reconnect.
+	/// </summary>
+	[TestMethod]
+	public async Task RestoreObservationAgainWhenConnectionDropsDuringRestore()
+	{
+		await using var router = new RequestRecordingRouter();
+		int port = StartLoopbackServer(router);
+		await using var client = await ConnectLoopbackClient(
+			new RmpClient(),
+			port,
+			TestContext.CancellationToken);
+		await client.Observe("test.1", cancellationToken: TestContext.CancellationToken);
+		router.FailFirstRestore("test.1", isRejected: false);
+
+		router.DropClientConnections();
+		var restoredRequest = await router
+			.WaitForRequestAfterReconnect(request => request.Topic == "test.1")
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.AreEqual(RmpMessage.Actions.Observe, restoredRequest.Action);
+	}
+
+	/// <summary>
+	/// Checks that an observation whose restore the router answers with an error is logged as a
+	/// warning and not restored after the next reconnect.
+	/// </summary>
+	/// <remarks>
+	/// As in <see cref="RestoreOnlyDesiredObservations"/>, the test relies on the router having
+	/// received all restored observations by the time that it answers the ping.
+	/// </remarks>
+	[TestMethod]
+	public async Task ForgetObservationWhenRouterRejectsItsRestore()
+	{
+		await using var router = new RequestRecordingRouter();
+		int port = StartLoopbackServer(router);
+		var logger = new WarningRecordingLogger();
+		await using var client = await ConnectLoopbackClient(
+			new RmpClient(logger: logger),
+			port,
+			TestContext.CancellationToken);
+		await client.Observe("test.keep", cancellationToken: TestContext.CancellationToken);
+		await client.Observe("test.rejected", cancellationToken: TestContext.CancellationToken);
+		router.FailFirstRestore("test.rejected", isRejected: true);
+
+		router.DropClientConnections();
+		string warning = await logger.FirstWarning.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		router.DropClientConnections();
+		await router
+			.WaitForRequestAfterReconnect(request => request.Topic == "test.keep")
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		await client.Ping(cancellationToken: TestContext.CancellationToken);
+
+		Assert.Contains("\"test.rejected\"", warning);
+		Assert.DoesNotContain("test.rejected", router.GetTopicsAfterReconnect());
+	}
+
+	/// <summary>
 	/// Checks that the watchdog interval of the client is set again after a reconnect.
 	/// </summary>
 	[TestMethod]
@@ -147,6 +206,10 @@ public sealed partial class RmpClientShould
 	/// <summary>
 	/// A router that records the requests it receives and can drop the connections of its clients.
 	/// </summary>
+	/// <remarks>
+	/// The router records only the requests of the clients that have connected after the latest
+	/// drop of their connections.
+	/// </remarks>
 	private sealed class RequestRecordingRouter : RmpRouter
 	{
 		private readonly Lock sync = new();
@@ -155,6 +218,8 @@ public sealed partial class RmpClientShould
 		private readonly List<RmpMessage> requestsAfterReconnect = [];
 		private readonly List<RmpMessage> handledRequestsAfterReconnect = [];
 		private readonly List<RequestWaiter> waiters = [];
+		private string? failingRestoreTopic;
+		private bool isRestoreRejected;
 
 		/// <summary>
 		/// Closes the connections of all clients that are connected now.
@@ -165,11 +230,25 @@ public sealed partial class RmpClientShould
 			lock (sync)
 			{
 				clients = [.. connectedClients];
-				droppedClients.UnionWith(clients);
+				connectedClients.Clear();
+				ForgetClients(clients);
 			}
 			foreach (var client in clients)
 			{
 				client.Connection.Close();
+			}
+		}
+
+		/// <summary>
+		/// Lets the first observe request for the topic after a reconnect fail, either by an error
+		/// response or by closing the connection without a response.
+		/// </summary>
+		public void FailFirstRestore(string topic, bool isRejected)
+		{
+			lock (sync)
+			{
+				failingRestoreTopic = topic;
+				isRestoreRejected = isRejected;
 			}
 		}
 
@@ -220,18 +299,32 @@ public sealed partial class RmpClientShould
 		{
 			var request = (RmpMessage)message;
 			bool isAfterReconnect;
+			bool isFailing;
 			lock (sync)
 			{
-				isAfterReconnect =
-					droppedClients.Count > 0 &&
-					!droppedClients.Contains(clientContext);
+				isAfterReconnect = IsReconnected(clientContext);
 				if (isAfterReconnect)
 					requestsAfterReconnect.Add(request);
+				isFailing =
+					isAfterReconnect &&
+					request.Action == RmpMessage.Actions.Observe &&
+					request.Topic == failingRestoreTopic;
+				if (isFailing)
+				{
+					failingRestoreTopic = null;
+					if (!isRestoreRejected)
+					{
+						connectedClients.Remove(clientContext);
+						ForgetClients([clientContext]);
+					}
+				}
 			}
+			if (isFailing)
+				return FailRestore(clientContext);
 			var response = await base.OnRequest(message, clientContext);
-			if (isAfterReconnect)
+			lock (sync)
 			{
-				lock (sync)
+				if (IsReconnected(clientContext))
 				{
 					handledRequestsAfterReconnect.Add(request);
 					foreach (var waiter in waiters.Where(waiter => waiter.Predicate(request)))
@@ -243,10 +336,70 @@ public sealed partial class RmpClientShould
 			return response;
 		}
 
+		/// <summary>
+		/// Answers a failing restore with an error response, or closes its connection.
+		/// </summary>
+		private IMessage? FailRestore(ClientContext clientContext)
+		{
+			if (isRestoreRejected)
+				throw new RemoteException(RemoteError.Unauthorized, "Restore rejected.");
+			clientContext.Connection.Close();
+			return null;
+		}
+
+		/// <summary>
+		/// Marks the clients as dropped and discards the requests recorded so far.
+		/// </summary>
+		/// <remarks>
+		/// Must be called with the lock held.
+		/// </remarks>
+		private void ForgetClients(IEnumerable<ClientContext> clients)
+		{
+			droppedClients.UnionWith(clients);
+			requestsAfterReconnect.Clear();
+			handledRequestsAfterReconnect.Clear();
+		}
+
+		/// <summary>
+		/// Determines whether the client has connected after the latest drop of a connection.
+		/// </summary>
+		/// <remarks>
+		/// Must be called with the lock held.
+		/// </remarks>
+		private bool IsReconnected(ClientContext clientContext) =>
+			droppedClients.Count > 0 &&
+			!droppedClients.Contains(clientContext);
+
 		private sealed record RequestWaiter(Func<RmpMessage, bool> Predicate)
 		{
 			public TaskCompletionSource<RmpMessage> Handled { get; } =
 				new(TaskCreationOptions.RunContinuationsAsynchronously);
+		}
+	}
+
+	/// <summary>
+	/// A logger that provides the message of the first warning.
+	/// </summary>
+	private sealed class WarningRecordingLogger : ILogger
+	{
+		private readonly TaskCompletionSource<string> firstWarning =
+			new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		public Task<string> FirstWarning => firstWarning.Task;
+
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+		public bool IsEnabled(LogLevel logLevel) => true;
+
+		public void Log<TState>(
+			LogLevel logLevel,
+			EventId eventId,
+			TState state,
+			Exception? exception,
+			Func<TState, Exception?, string> formatter)
+		{
+			if (logLevel == LogLevel.Warning)
+				firstWarning.TrySetResult(formatter(state, exception));
 		}
 	}
 }

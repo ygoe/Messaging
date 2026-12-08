@@ -21,34 +21,6 @@ How to work on an entry:
   notes; apply it without asking again. Where the decision and the notes differ, the decision
   applies.
 
-## 4: An observation whose restore fails is lost for good
-
-- **Area:** `RmpClient.RestoreObservations` (RmpClient.cs:758-787), `RmpClient.Observe`
-- **Severity:** Medium: an observation silently disappears after two reconnects in a row.
-
-`RestoreObservations` clears `desiredObservations` before it sends the observe requests, and only
-a successful `Observe` adds an entry back. If the connection drops again during the restore, or the
-router rejects a request, that observation is not restored on any later reconnect either.
-
-Steps to reproduce: observe a topic over TCP, drop the connection, and let the router reject or
-drop the first restore request (e.g. a router subclass whose `OnObserve` closes the connection
-once); after the next reconnect the observation is missing.
-
-Expected: an observation stays desired until it is unobserved. Actual: it is forgotten after one
-failed restore.
-
-Notes for the fix: keep the entries and replace each one only when its restore succeeds (the
-handle changes); mind the handle as dictionary key. Check `ConnectionState.PartiallyRestored`.
-
-**Decision:** an observation stays desired when its restore fails because the connection dropped
-(or for any other reason than an answer from the router), and is retried on the next reconnect. It
-is dropped only when the router answers the restore request with an error response
-(`RemoteException`, e.g. a denied authorization); then the client logs a warning with the topic and
-the error. The client reports `ConnectionState.PartiallyRestored` as today whenever any restore
-failed; no new API. Keep the entries during the restore and replace each one under its new handle
-when its restore succeeds. Apply the same behaviour to `restoreObservations` in `rmp-client.js`,
-which clears `desiredObservations` the same way.
-
 ## 7: RmpClient reads its handler dictionaries without a lock
 
 - **Area:** `RmpClient.CallPostHandler` (RmpClient.cs:955, 960), `RmpClient.OnConnection` (RmpClient.cs:729-730)
@@ -158,3 +130,24 @@ what it relies on.
 **Decision:** add an internal callback to `MultiStateLock` that runs after `LeaveAsync` has
 signalled a waiter and before the waiter enters. The test cancels the waiter's token in that
 callback and shows that a waiter of a lower state is let in.
+
+## 20: An unobserve during the restore of the observation does not stop its restore
+
+- **Area:** `RmpClient.RestoreObservations`, `RmpClient.Unobserve`, `restoreObservations` and
+  `unobserve` in `rmp-client.js`
+- **Severity:** Low: a narrow race after a reconnect.
+
+`RestoreObservations` clears the handle of every desired observation when a reconnect starts and
+sets the new handle only when the restore response has been processed. `Unobserve` removes the
+desired observation by the handle in the router's response. If the application unobserves a topic
+while its restore is still in flight, the desired observation has no handle yet and is not removed;
+the restore then gives it the handle, and the next reconnect restores an observation that was
+unobserved. The same applies to an `Unobserve` whose response is processed before the client has
+processed the earlier restore response, because both continuations run asynchronously.
+
+Expected: an observation that was unobserved is never restored again. Actual: it can be restored
+once more after the next reconnect.
+
+Notes for the fix: `Unobserve` by topic could also remove desired observations of that topic whose
+handle is not set yet, or the restore could check whether an unobserve of the topic happened since
+it sent the request.
