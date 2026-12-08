@@ -14,6 +14,18 @@ public class MultiStateLock : IDisposable
 	private int currentState;
 	private int enteredCount;
 
+	/// <summary>
+	/// Gets or sets a callback for tests that is called with the new state when the lock has
+	/// switched to the highest awaited state, before its waiters enter.
+	/// </summary>
+	/// <remarks>
+	/// The callback runs while the mutex is held, after the waiters were removed from the waiting
+	/// list and before their wait completes. A wait that is cancelled in the callback ends like one
+	/// that is cancelled after <see cref="LeaveAsync"/> has signalled it but before the thread pool
+	/// has run its continuation; a cancellation after the signal could not force that order.
+	/// </remarks>
+	internal Action<int>? StateSwitchedCallback { get; set; }
+
 	private bool IsInState(int state) => currentState == state;
 
 	private bool IsEntered => enteredCount > 0;
@@ -150,6 +162,7 @@ public class MultiStateLock : IDisposable
 		waitersByState.Remove(highestAwaitedState);
 
 		currentState = highestAwaitedState;
+		StateSwitchedCallback?.Invoke(highestAwaitedState);
 
 		// Complete all waiters for that state (they will re-acquire the mutex and increment
 		// enteredCount)

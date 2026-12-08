@@ -107,4 +107,29 @@ public sealed class MultiStateLockShould
 
 		await lowEnter.WaitAsync(WaitLimit, TestContext.CancellationToken);
 	}
+
+	/// <summary>
+	/// Checks that a wait for a higher state that is cancelled after the lock has switched to that
+	/// state does not keep the waiters of a lower state out.
+	/// </summary>
+	[TestMethod]
+	public async Task LetInLowerStateWhenSignalledHigherWaitIsCancelled()
+	{
+		using var multiStateLock = new MultiStateLock();
+		using var highWaitCts = new CancellationTokenSource();
+		await multiStateLock.WaitAsync(3, TestContext.CancellationToken);
+		var lowEnter = multiStateLock.WaitAsync(1, TestContext.CancellationToken);
+		var highEnter = multiStateLock.WaitAsync(2, highWaitCts.Token);
+		multiStateLock.StateSwitchedCallback = state =>
+		{
+			if (state == 2)
+				highWaitCts.Cancel();
+		};
+
+		await multiStateLock.LeaveAsync();
+
+		await lowEnter.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		await Task.WhenAny(highEnter).WaitAsync(WaitLimit, TestContext.CancellationToken);
+		Assert.IsTrue(highEnter.IsCanceled);
+	}
 }

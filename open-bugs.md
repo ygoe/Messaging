@@ -40,29 +40,6 @@ race forces the order or states what it relies on.
 writers; the handler is looked up under the lock and called outside of it. If no test can force the
 order without a library hook, the fix goes without a race test, and the commit message says why.
 
-## 19: The cancellation of a lock waiter that was already let in is untested
-
-- **Area:** `MultiStateLock.CancelWait` (the `!IsEntered` branch), `MultiStateLockShould`
-- **Severity:** Low: an untested path of concurrency code, no known bug.
-
-`LeaveAsync` can signal a waiter and switch the lock to its state just before the waiter's token
-is cancelled. The waiter then does not enter, and `CancelWait` must switch the lock on to the next
-waiting state, or the waiters of the other states would wait forever. Only the case where the
-waiter is cancelled before it is signalled has a test
-(`MultiStateLockShould.LetInLowerStateWhenHigherWaitIsCancelled`).
-
-Expected: a test that forces this order and shows that a lower waiting state is let in. Actual:
-none; the order depends on the thread pool.
-
-Notes for the fix: per AGENTS.md, a race test makes the critical order happen on purpose. The
-signalled continuation runs on the thread pool, so forcing it probably needs a hook in
-`MultiStateLock` (e.g. an internal callback after the waiter is signalled), or the test must state
-what it relies on.
-
-**Decision:** add an internal callback to `MultiStateLock` that runs after `LeaveAsync` has
-signalled a waiter and before the waiter enters. The test cancels the waiter's token in that
-callback and shows that a waiter of a lower state is let in.
-
 ## 20: An unobserve during the restore of the observation does not stop its restore
 
 - **Area:** `RmpClient.RestoreObservations`, `RmpClient.Unobserve`, `restoreObservations` and
