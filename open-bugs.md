@@ -60,18 +60,3 @@ once more after the next reconnect.
 Notes for the fix: `Unobserve` by topic could also remove desired observations of that topic whose
 handle is not set yet, or the restore could check whether an unobserve of the topic happened since
 it sent the request.
-
-## 21: RmpClient.UnobserveExists keeps the existence handler of the topic
-
-- **Area:** `RmpClient.UnobserveExists`, `RmpRouter.OnUnobserve`
-- **Severity:** Low.
-
-`UnobserveExists` removes the handler from `existHandlers` only if the response has a `Topic`. The
-router answers an existence unobserve with `Removed` only, without a topic, so the handler stays
-registered until the connection closes. A later `ObserveExists` of the topic without a handler
-calls the old handler again. `unobserveExists` in `rmp-client.js` removes the handler by the
-requested topic.
-
-Expected: the handler is removed after a successful `UnobserveExists`. Actual: it stays.
-
-Notes for the fix: remove the handler by the requested topic, as the JavaScript client does.

@@ -653,12 +653,10 @@ public class RmpClient : IAsyncDisposable
 		{
 			desiredExistenceObservations.Remove(topic);
 		}
-		if (!string.IsNullOrWhiteSpace(response.Topic))
+		// The router answers an existence unobserve without a topic
+		lock (existHandlers)
 		{
-			lock (existHandlers)
-			{
-				existHandlers.Remove(response.Topic);
-			}
+			existHandlers.Remove(topic);
 		}
 		return response;
 	}

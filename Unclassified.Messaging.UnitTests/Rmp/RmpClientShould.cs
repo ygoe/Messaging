@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Infrastructure;
 using Unclassified.Messaging.Rmp;
@@ -252,6 +253,37 @@ public sealed partial class RmpClientShould
 	}
 
 	/// <summary>
+	/// Checks that the existence of an observer is no longer passed to the existence handler of a
+	/// topic after its existence was unobserved, but to <see cref="RmpClient.PostHandler"/> when the
+	/// existence of the topic is observed again without a handler.
+	/// </summary>
+	[TestMethod]
+	public async Task RemoveExistHandlerWhenUnobservingExistence()
+	{
+		await using var router = new RmpRouter();
+		var client = router.GetClient();
+		var receivedBy = Channel.CreateUnbounded<string>();
+		client.PostHandler = CreateSignallingHandler(receivedBy, "general");
+		await client.ObserveExists(
+			"test.1",
+			handler: CreateSignallingHandler(receivedBy, "topic"),
+			cancellationToken: TestContext.CancellationToken);
+		string firstReceiver = await receivedBy.Reader
+			.ReadAsync(TestContext.CancellationToken)
+			.AsTask()
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		await client.UnobserveExists("test.1", TestContext.CancellationToken);
+		await client.ObserveExists("test.1", cancellationToken: TestContext.CancellationToken);
+		string secondReceiver = await receivedBy.Reader
+			.ReadAsync(TestContext.CancellationToken)
+			.AsTask()
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
+
+		Assert.AreSequenceEqual(["topic", "general"], [firstReceiver, secondReceiver]);
+	}
+
+	/// <summary>
 	/// Checks that the timeout of a confirmed post is sent rounded up to whole seconds.
 	/// </summary>
 	[TestMethod]
@@ -297,6 +329,18 @@ public sealed partial class RmpClientShould
 		{
 			if (context.HistoryItems == null)
 				receivedBy.Enqueue(name);
+			return Task.FromResult<JsonNode?>(null);
+		};
+
+	/// <summary>
+	/// Creates a handler that writes its name to a channel for each post item it receives.
+	/// </summary>
+	private static RmpClient.PostHandlerDelegate CreateSignallingHandler(
+		Channel<string> receivedBy,
+		string name) =>
+		context =>
+		{
+			receivedBy.Writer.TryWrite(name);
 			return Task.FromResult<JsonNode?>(null);
 		};
 
