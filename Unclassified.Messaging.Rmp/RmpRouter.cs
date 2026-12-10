@@ -72,7 +72,7 @@ public class RmpRouter : IAsyncDisposable
 	/// A callback for the unit tests that is called when the observer loop of a client has ended,
 	/// after an exception that ended it was logged.
 	/// </summary>
-	internal Action<ClientContext>? ObserverLoopEnded;
+	internal Action<ClientContext>? observerLoopEnded;
 
 	#endregion Private data
 
@@ -103,8 +103,8 @@ public class RmpRouter : IAsyncDisposable
 			serializerFactory,
 			requestHandler: OnRequest,
 			connectionHandler: OnConnection,
-			sendHandler: OnSend,
-			receiveHandler: OnReceive,
+			sendHandler: HandleDataSent,
+			receiveHandler: HandleDataReceived,
 			options: options,
 			logger: logger);
 	}
@@ -277,7 +277,7 @@ public class RmpRouter : IAsyncDisposable
 	/// Called whenever data was sent.
 	/// </summary>
 	/// <param name="clientContext">The client connection.</param>
-	private Task OnSend(ClientContext clientContext)
+	private Task HandleDataSent(ClientContext clientContext)
 	{
 		((RmpClientContext)clientContext).UpdateWatchdogSendTimer();
 		return Task.CompletedTask;
@@ -287,7 +287,7 @@ public class RmpRouter : IAsyncDisposable
 	/// Called whenever data was received.
 	/// </summary>
 	/// <param name="clientContext">The client connection.</param>
-	private Task OnReceive(ClientContext clientContext)
+	private Task HandleDataReceived(ClientContext clientContext)
 	{
 		((RmpClientContext)clientContext).UpdateWatchdogReceiveTimer();
 		return Task.CompletedTask;
@@ -309,7 +309,7 @@ public class RmpRouter : IAsyncDisposable
 		}
 		finally
 		{
-			ObserverLoopEnded?.Invoke(observerClientContext);
+			observerLoopEnded?.Invoke(observerClientContext);
 		}
 	}
 

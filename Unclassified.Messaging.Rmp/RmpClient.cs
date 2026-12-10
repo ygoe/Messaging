@@ -143,9 +143,9 @@ public class RmpClient : IAsyncDisposable
 			new RmpClientContextFactory(),
 			serializerFactory,
 			requestHandler: OnRequest,
-			connectionHandler: OnConnection,
-			sendHandler: OnSend,
-			receiveHandler: OnReceive,
+			connectionHandler: HandleConnection,
+			sendHandler: HandleDataSent,
+			receiveHandler: HandleDataReceived,
 			options: options,
 			logger: logger);
 	}
@@ -818,7 +818,7 @@ public class RmpClient : IAsyncDisposable
 	/// </summary>
 	/// <param name="state">The new connection state.</param>
 	/// <param name="clientContext">The connection to the router.</param>
-	private Task OnConnection(ConnectionState state, ClientContext clientContext)
+	private Task HandleConnection(ConnectionState state, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
 		switch (state)
@@ -878,7 +878,7 @@ public class RmpClient : IAsyncDisposable
 	/// Called whenever data was sent.
 	/// </summary>
 	/// <param name="clientContext">The connection to the router.</param>
-	private Task OnSend(ClientContext clientContext)
+	private Task HandleDataSent(ClientContext clientContext)
 	{
 		((RmpClientContext)clientContext).UpdateWatchdogSendTimer();
 		return Task.CompletedTask;
@@ -888,7 +888,7 @@ public class RmpClient : IAsyncDisposable
 	/// Called whenever data was received.
 	/// </summary>
 	/// <param name="clientContext">The connection to the router.</param>
-	private Task OnReceive(ClientContext clientContext)
+	private Task HandleDataReceived(ClientContext clientContext)
 	{
 		((RmpClientContext)clientContext).UpdateWatchdogReceiveTimer();
 		return Task.CompletedTask;
@@ -914,7 +914,7 @@ public class RmpClient : IAsyncDisposable
 		var state = areRestored.All(isRestored => isRestored) ?
 			ConnectionState.Restored :
 			ConnectionState.PartiallyRestored;
-		await OnConnection(state, clientContext).ConfigureAwait(false);
+		await HandleConnection(state, clientContext).ConfigureAwait(false);
 	}
 
 	/// <summary>

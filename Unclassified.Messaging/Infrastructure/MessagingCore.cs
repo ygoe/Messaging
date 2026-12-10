@@ -601,7 +601,7 @@ public class MessagingCore
 
 		try
 		{
-			OnConnectionOpened(clientContext);
+			RegisterOpenedConnection(clientContext);
 
 			if (!isClient &&
 				messagingOptions.MaxTotalConnections > 0 &&
@@ -669,7 +669,7 @@ public class MessagingCore
 
 			disconnectTcs.TrySetResult();
 			clientContext.Connection.Close();
-			OnConnectionClosed(clientContext);
+			ReleaseClosedConnection(clientContext);
 		}
 		return !error;
 	}
@@ -742,11 +742,11 @@ public class MessagingCore
 				bool continueConnection;
 				if (clientContext.HandshakeSerializer?.IsHandshakeComplete == false)
 				{
-					continueConnection = await HandleHandshake(msgBytes, clientContext).ConfigureAwait(false);
+					continueConnection = await ProcessHandshake(msgBytes, clientContext).ConfigureAwait(false);
 				}
 				else
 				{
-					continueConnection = await HandleMessage(msgBytes, clientContext).ConfigureAwait(false);
+					continueConnection = await ProcessMessage(msgBytes, clientContext).ConfigureAwait(false);
 				}
 
 				if (!continueConnection)
@@ -810,7 +810,10 @@ public class MessagingCore
 		return clientContext.MessageSerializer?.GetAnnouncedMessageLength(buffer) > maxReceiveSize;
 	}
 
-	private void OnConnectionOpened(ClientContext clientContext)
+	/// <summary>
+	/// Adds an opened server connection to the server clients and raises the connection callback.
+	/// </summary>
+	private void RegisterOpenedConnection(ClientContext clientContext)
 	{
 		if (clientContext != localClientContext)
 		{
@@ -821,19 +824,23 @@ public class MessagingCore
 				serverClients.Add(clientContext.Connection, clientContext);
 			}
 		}
-		connectionHandler?.Invoke(ConnectionState.Connected, clientContext);
+		RaiseConnection(ConnectionState.Connected, clientContext).Forget(logger);
 	}
 
-	private void OnConnectionClosed(ClientContext clientContext)
+	/// <summary>
+	/// Raises the connection callback for a closed connection, removes it from the server clients
+	/// and fails its awaited responses.
+	/// </summary>
+	private void ReleaseClosedConnection(ClientContext clientContext)
 	{
 		if (clientContext == localClientContext)
 		{
-			connectionHandler?.Invoke(ConnectionState.Disconnected, clientContext);
+			RaiseConnection(ConnectionState.Disconnected, clientContext).Forget(logger);
 		}
 		else
 		{
 			logger?.LogDebug("Client disconnected from {Address}", clientContext.Connection.Address);
-			connectionHandler?.Invoke(ConnectionState.Disconnected, clientContext);
+			RaiseConnection(ConnectionState.Disconnected, clientContext).Forget(logger);
 			lock (serverClients)
 			{
 				serverClients.Remove(clientContext.Connection);
@@ -842,6 +849,12 @@ public class MessagingCore
 
 		FailAwaitedResponses(clientContext);
 	}
+
+	/// <summary>
+	/// Raises the connection callback, if one is set, with a new state of a connection.
+	/// </summary>
+	private Task RaiseConnection(ConnectionState state, ClientContext clientContext) =>
+		connectionHandler?.Invoke(state, clientContext) ?? Task.CompletedTask;
 
 	private static InvalidOperationException CreateConnectionClosedException() =>
 		new("The connection has been closed before a response was received.");
@@ -929,7 +942,7 @@ public class MessagingCore
 		}
 	}
 
-	private async Task<bool> HandleHandshake(byte[] bytes, ClientContext clientContext)
+	private async Task<bool> ProcessHandshake(byte[] bytes, ClientContext clientContext)
 	{
 		if (clientContext.HandshakeSerializer == null)
 			throw new InvalidOperationException("No handshake serializer set.");
@@ -972,9 +985,8 @@ public class MessagingCore
 				return;
 			}
 			// Raise event to allow for connection initialisation before public awaiters
-			var task = connectionHandler?.Invoke(ConnectionState.HandshakeComplete, clientContext);
-			if (task != null)
-				await task.ConfigureAwait(false);
+			await RaiseConnection(ConnectionState.HandshakeComplete, clientContext)
+				.ConfigureAwait(false);
 			clientContext.HandshakeComplete();
 		}
 	}
@@ -983,7 +995,7 @@ public class MessagingCore
 
 	#region Message methods
 
-	private async Task<bool> HandleMessage(byte[] bytes, ClientContext clientContext)
+	private async Task<bool> ProcessMessage(byte[] bytes, ClientContext clientContext)
 	{
 		clientContext.MessageSerializer ??= serializerFactory.CreateMessageSerializer(
 			clientContext.HandshakeSerializer?.MessageSerializationType);
@@ -1006,7 +1018,7 @@ public class MessagingCore
 			{
 				try
 				{
-					await HandleRequest(message, clientContext).ConfigureAwait(false);
+					await ProcessRequest(message, clientContext).ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -1017,11 +1029,11 @@ public class MessagingCore
 		}
 
 		// Handle response message
-		HandleResponse(message, clientContext);
+		ProcessResponse(message, clientContext);
 		return true;
 	}
 
-	private async Task HandleRequest(IMessage message, ClientContext clientContext)
+	private async Task ProcessRequest(IMessage message, ClientContext clientContext)
 	{
 		try
 		{
@@ -1092,7 +1104,7 @@ public class MessagingCore
 	/// from the error response to an unrelated request of the other side with the same ID, and
 	/// would fail that request.
 	/// </remarks>
-	private void HandleResponse(IMessage message, ClientContext clientContext)
+	private void ProcessResponse(IMessage message, ClientContext clientContext)
 	{
 		if (message.Id == null)
 		{

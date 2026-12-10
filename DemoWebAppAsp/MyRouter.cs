@@ -31,10 +31,10 @@ public class MyRouter : RmpRouter
 	public async Task Setup(ILogger? clientLogger = null)
 	{
 		var client = GetClient(clientLogger);
-		await client.Observe("routerFn", exclusive: true, handler: OnRouterFn);
+		await client.Observe("routerFn", exclusive: true, handler: HandleRouterFnPost);
 	}
 
-	private Task<JsonNode?> OnRouterFn(PostContext context)
+	private Task<JsonNode?> HandleRouterFnPost(PostContext context)
 	{
 		// Send back echo of the data
 		return Task.FromResult(context.PostItem.Data);

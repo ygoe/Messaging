@@ -923,7 +923,7 @@
 					//logMessages && console.debug("Received raw handshake:", getString(event.data));
 					let receivedHandshakeData = deserializeHandshake(event.data);
 					logMessages && console.debug("Received handshake:", receivedHandshakeData);
-					let sentHandshakeData = handleHandshake(receivedHandshakeData);
+					let sentHandshakeData = processHandshake(receivedHandshakeData);
 					logMessages && console.debug("Sending handshake:", sentHandshakeData);
 					let d = serializeHandshake(sentHandshakeData);
 					//logMessages && console.debug("Sending raw handshake:", d);
@@ -957,12 +957,12 @@
 				// A complete message was received
 				let msgData = recvBuffer.substring(0, length);
 				recvBuffer = recvBuffer.substring(length);
-				await onCompleteMessage(msgData, isFirstMessageInFrame);
+				await processCompleteMessage(msgData, isFirstMessageInFrame);
 				isFirstMessageInFrame = false;
 			}
 		}
 
-		async function onCompleteMessage(msgData, isFirstMessageInFrame) {
+		async function processCompleteMessage(msgData, isFirstMessageInFrame) {
 			let message;
 			try {
 				message = deserializeMessage(msgData);
@@ -981,7 +981,7 @@
 
 			if (isSet(message.action)) {
 				// Request
-				let response = await handleRequest(message);
+				let response = await processRequest(message);
 				if (isSet(message.id) && response) {
 					response.id = message.id;
 					let d = serializeMessage(response);
@@ -1022,7 +1022,7 @@
 
 		// Called when the WebSocket is closed or the connection failed.
 		function onWebSocketClose(event) {
-			handleClosedConnection({
+			processClosedConnection({
 				code: event.code,
 				reason: event.reason,
 				wasClean: event.wasClean,
@@ -1053,7 +1053,7 @@
 		// the page, so the close needs to be simulated here.
 		function dropConnection() {
 			detachWebSocket();
-			handleClosedConnection({
+			processClosedConnection({
 				code: 0,
 				reason: "Connection lost",
 				wasClean: false,
@@ -1061,10 +1061,10 @@
 			});
 		}
 
-		// Handles the closed connection and starts the reconnect if one is desired.
+		// Processes the closed connection and starts the reconnect if one is desired.
 		//
 		// eventData (object): The data to pass to the onClose callback.
-		function handleClosedConnection(eventData) {
+		function processClosedConnection(eventData) {
 			isHandshakeComplete = false;
 			handshakeStep = 0;
 			diagnostic("close", {
@@ -1647,7 +1647,7 @@
 
 		// ========== Message handlers ==========
 
-		function handleHandshake(receivedData) {
+		function processHandshake(receivedData) {
 			if (!receivedData.version?.split(",").some(v => v.trim() === "2")) {
 				console.error("Handshake failed, required protocol version not offered by router.");
 				closeInternal(true);
@@ -1680,7 +1680,7 @@
 			return sentHandshakeData;
 		}
 
-		async function handleRequest(message) {
+		async function processRequest(message) {
 			switch (message.action) {
 				case actionWatchdog:
 					if (!isSet(message.interval) || message.interval < 0)

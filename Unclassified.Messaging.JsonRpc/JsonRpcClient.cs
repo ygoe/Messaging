@@ -33,8 +33,8 @@ public class JsonRpcClient : IAsyncDisposable
 		client = new MessagingCore(
 			new ClientContextFactory(),
 			serializerFactory,
-			requestHandler: OnClientRequest,
-			connectionHandler: OnClientConnection,
+			requestHandler: HandleRequest,
+			connectionHandler: HandleConnection,
 			logger: logger);
 		var connectionFactory = new TcpConnectionFactory(host, port);
 		clientTask = client.RunClient(connectionFactory);
@@ -87,7 +87,7 @@ public class JsonRpcClient : IAsyncDisposable
 		GC.SuppressFinalize(this);
 	}
 
-	private Task<IMessage?> OnClientRequest(IMessage message, ClientContext? clientContext)
+	private Task<IMessage?> HandleRequest(IMessage message, ClientContext? clientContext)
 	{
 		// TODO: Allow the user of this class to register methods or handle requests directly
 		var jsonRpcMessage = (JsonRpcMessage)message;
@@ -95,7 +95,7 @@ public class JsonRpcClient : IAsyncDisposable
 		throw new NotImplementedException($"Method \"{jsonRpcMessage.Method}\" not implemented.");
 	}
 
-	private Task OnClientConnection(ConnectionState state, ClientContext clientContext)
+	private Task HandleConnection(ConnectionState state, ClientContext clientContext)
 	{
 		// TODO: Make event available to the user of this class
 		switch (state)

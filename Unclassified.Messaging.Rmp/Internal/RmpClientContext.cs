@@ -24,8 +24,8 @@ internal class RmpClientContext : ClientContext
 	protected internal RmpClientContext(IConnection connection, MessagingCore messagingCore)
 		: base(connection, messagingCore)
 	{
-		watchdogSendTimer = new Timer(OnWatchdogSendTimer);
-		watchdogReceiveTimer = new Timer(OnWatchdogReceiveTimer);
+		watchdogSendTimer = new Timer(HandleWatchdogSendTimerElapsed);
+		watchdogReceiveTimer = new Timer(HandleWatchdogReceiveTimerElapsed);
 	}
 
 	#endregion Constructor
@@ -235,7 +235,7 @@ internal class RmpClientContext : ClientContext
 		watchdogSendTimer.Change(seconds > 0 ? (int)(seconds * 1000 / div) : Timeout.Infinite, Timeout.Infinite);
 	}
 
-	private void OnWatchdogSendTimer(object? state)
+	private void HandleWatchdogSendTimerElapsed(object? state)
 	{
 		// The method catches all exceptions itself
 		SendWatchdogMessage().Forget(null);
@@ -269,7 +269,7 @@ internal class RmpClientContext : ClientContext
 		watchdogReceiveTimer.Change(seconds > 0 ? seconds * 1000 : Timeout.Infinite, Timeout.Infinite);
 	}
 
-	private void OnWatchdogReceiveTimer(object? state)
+	private void HandleWatchdogReceiveTimerElapsed(object? state)
 	{
 		// The method catches all exceptions itself
 		CloseAfterWatchdogTimeout().Forget(null);

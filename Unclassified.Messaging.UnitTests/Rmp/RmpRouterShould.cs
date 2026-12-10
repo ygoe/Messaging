@@ -298,7 +298,7 @@ public sealed partial class RmpRouterShould
 	/// The observer loop of a client goes round once more after the client has disconnected while a
 	/// post to it waited for its confirmation. By then the client's notification CTS is disposed.
 	/// The loop ends on the thread pool after the disconnect, so the test waits for the router's
-	/// <see cref="RmpRouter.ObserverLoopEnded"/> callback.
+	/// <see cref="RmpRouter.observerLoopEnded"/> callback.
 	/// </remarks>
 	[TestMethod]
 	public async Task EndObserverLoopQuietlyWhenObserverDisconnectsDuringPost()
@@ -306,7 +306,7 @@ public sealed partial class RmpRouterShould
 		var logger = new ErrorCollectingLogger();
 		var router = new RmpRouter(logger: logger);
 		var observerLoopEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		router.ObserverLoopEnded = _ => observerLoopEnded.TrySetResult();
+		router.observerLoopEnded = _ => observerLoopEnded.TrySetResult();
 		var client = router.GetClient();
 		var handlerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		await client.Observe(
@@ -440,7 +440,7 @@ public sealed partial class RmpRouterShould
 
 		public int DisposedCount => disposedCount;
 
-		public void OnBufferDisposed(string topic)
+		public void HandleBufferDisposed(string topic)
 		{
 			Interlocked.Increment(ref disposedCount);
 			if (isPostingOnDispose)
@@ -452,7 +452,7 @@ public sealed partial class RmpRouterShould
 			if (weak)
 				return null;
 			createdTopics.Enqueue(topic);
-			return new TrackingBuffer(topic, () => OnBufferDisposed(topic));
+			return new TrackingBuffer(topic, () => HandleBufferDisposed(topic));
 		}
 	}
 

@@ -26,7 +26,7 @@ internal class BufferedConnection : IConnection
 	{
 		this.baseConnection = baseConnection;
 		this.logger = logger;
-		sendTimer = new Timer(OnTimer);
+		sendTimer = new Timer(HandleSendTimerElapsed);
 
 		waitMs = options.SendBufferWaitMs;
 		maxWaitMs = options.SendBufferMaxWaitMs;
@@ -86,7 +86,7 @@ internal class BufferedConnection : IConnection
 		sendTimer.Change(delayTime, Timeout.Infinite);
 	}
 
-	private void OnTimer(object? unusedState)
+	private void HandleSendTimerElapsed(object? unusedState)
 	{
 		SendBufferedData().Forget(logger);
 	}

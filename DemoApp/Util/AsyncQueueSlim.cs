@@ -93,7 +93,7 @@ public class AsyncQueueSlim<T>
 	{
 		var resetEvent = new ManualResetEvent(false);
 		var exitCts = new CancellationTokenSource();
-		AppDomain.CurrentDomain.ProcessExit += (s, a) =>
+		AppDomain.CurrentDomain.ProcessExit += (_, _) =>
 		{
 			exitCts.Cancel();
 			resetEvent.WaitOne();
@@ -129,7 +129,7 @@ public class AsyncQueueSlim<T>
 	{
 		var resetEvent = new ManualResetEvent(false);
 		var exitCts = new CancellationTokenSource();
-		AppDomain.CurrentDomain.ProcessExit += (s, a) =>
+		AppDomain.CurrentDomain.ProcessExit += (_, _) =>
 		{
 			exitCts.Cancel();
 			resetEvent.WaitOne();
