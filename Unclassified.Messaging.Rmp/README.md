@@ -130,15 +130,15 @@ The application itself can use the router through `GetClient`, which returns an 
 
 Derive from `RmpRouter` to control access and data:
 
-| Method                  | Purpose |
-|-------------------------|---------|
-| `GetAuthMethods`        | Authentication methods to offer to a client in the handshake, e.g. `password` or `token` |
-| `OnClientHandshake`     | Checks the credentials from the client handshake and returns the confirmation and the identity |
-| `CanClientObserveTopic` | Whether a client receives the items of a topic |
-| `CanClientPostToTopic`  | Whether a client may post to a topic |
-| `HasClientAuthorization`| Whether a client has an authorization that an observer requires |
-| `PreProcessPostItem`    | Changes or discards a post item before it is buffered and dispatched |
-| `CreateTopicBuffer`     | Creates the buffer of a topic |
+| Method                    | Purpose |
+|---------------------------|---------|
+| `GetAuthMethods`          | Authentication methods to offer to a client in the handshake, e.g. `password` or `token` |
+| `ValidateClientHandshake` | Checks the credentials from the client handshake and returns the confirmation and the identity |
+| `CanClientObserveTopic`   | Whether a client receives the items of a topic |
+| `CanClientPostToTopic`    | Whether a client may post to a topic |
+| `HasClientAuthorization`  | Whether a client has an authorization that an observer requires |
+| `PreProcessPostItem`      | Changes or discards a post item before it is buffered and dispatched |
+| `CreateTopicBuffer`       | Creates the buffer of a topic |
 
 The in-process client bypasses the authentication and authorization checks.
 

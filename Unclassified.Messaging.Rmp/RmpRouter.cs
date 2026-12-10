@@ -91,7 +91,7 @@ public class RmpRouter : IAsyncDisposable
 			GetAuthMethods = GetAuthMethodsInternal,
 			ValidateReceivedHandshake = async (serializer, clientContext) =>
 			{
-				var (confirmation, identity) = await OnClientHandshakeInternal(serializer.ReceivedData!, clientContext).ConfigureAwait(false);
+				var (confirmation, identity) = await ValidateClientHandshakeInternal(serializer.ReceivedData!, clientContext).ConfigureAwait(false);
 				serializer.FinalConfirmation = confirmation;
 				if (identity != null)
 					((RmpClientContext)clientContext).Identity = identity;
@@ -101,8 +101,8 @@ public class RmpRouter : IAsyncDisposable
 		server = new MessagingCore(
 			new RmpClientContextFactory(),
 			serializerFactory,
-			requestHandler: OnRequest,
-			connectionHandler: OnConnection,
+			requestHandler: HandleRequest,
+			connectionHandler: HandleConnection,
 			sendHandler: HandleDataSent,
 			receiveHandler: HandleDataReceived,
 			options: options,
@@ -254,7 +254,7 @@ public class RmpRouter : IAsyncDisposable
 	/// </summary>
 	/// <param name="state">The new connection state.</param>
 	/// <param name="clientContext">The client connection.</param>
-	protected virtual Task OnConnection(ConnectionState state, ClientContext clientContext)
+	protected virtual Task HandleConnection(ConnectionState state, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
 		switch (state)
@@ -461,20 +461,20 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="message">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual async Task<IMessage?> OnRequest(IMessage message, ClientContext clientContext)
+	protected virtual async Task<IMessage?> HandleRequest(IMessage message, ClientContext clientContext)
 	{
 		var rmpMessage = (RmpMessage)message;
 		logger?.LogInformation("Received {Message} from {Address}", rmpMessage, clientContext.Connection.Address);
 		return rmpMessage.Action switch
 		{
 			null or "" => new RmpMessage(),
-			RmpMessage.Actions.Ping => await OnPing(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
-			RmpMessage.Actions.Watchdog => await OnWatchdog(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
-			RmpMessage.Actions.Observe => await OnObserve(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
-			RmpMessage.Actions.Unobserve => await OnUnobserve(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
-			RmpMessage.Actions.Post => await OnPost(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
-			RmpMessage.Actions.Abort => await OnAbort(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
-			RmpMessage.Actions.Progress => await OnProgress(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
+			RmpMessage.Actions.Ping => await HandlePing(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
+			RmpMessage.Actions.Watchdog => await HandleWatchdog(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
+			RmpMessage.Actions.Observe => await HandleObserve(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
+			RmpMessage.Actions.Unobserve => await HandleUnobserve(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
+			RmpMessage.Actions.Post => await HandlePost(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
+			RmpMessage.Actions.Abort => await HandleAbort(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
+			RmpMessage.Actions.Progress => await HandleProgress(rmpMessage, (RmpClientContext)clientContext).ConfigureAwait(false),
 			_ => throw new NotImplementedException($"Action \"{rmpMessage.Action}\" not implemented."),
 		};
 	}
@@ -489,7 +489,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual Task<RmpMessage?> OnPing(RmpMessage request, ClientContext clientContext)
+	protected virtual Task<RmpMessage?> HandlePing(RmpMessage request, ClientContext clientContext)
 	{
 		return Task.FromResult<RmpMessage?>(new RmpMessage
 		{
@@ -503,7 +503,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual async Task<RmpMessage?> OnWatchdog(RmpMessage request, ClientContext clientContext)
+	protected virtual async Task<RmpMessage?> HandleWatchdog(RmpMessage request, ClientContext clientContext)
 	{
 		if (request.Interval == null)
 			throw new ArgumentException("Missing interval.");
@@ -539,7 +539,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual async Task<RmpMessage?> OnObserve(RmpMessage request, ClientContext clientContext)
+	protected virtual async Task<RmpMessage?> HandleObserve(RmpMessage request, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
 
@@ -572,7 +572,7 @@ public class RmpRouter : IAsyncDisposable
 				}
 			}
 
-			OnClientObserving(rmpClientContext, request.Topic, startTime, request.StartCount);
+			PrepareObservation(rmpClientContext, request.Topic, startTime, request.StartCount);
 
 			long handle;
 			bool added;
@@ -666,7 +666,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual async Task<RmpMessage?> OnUnobserve(RmpMessage request, ClientContext clientContext)
+	protected virtual async Task<RmpMessage?> HandleUnobserve(RmpMessage request, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
 
@@ -749,7 +749,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual async Task<RmpMessage?> OnPost(RmpMessage request, ClientContext clientContext)
+	protected virtual async Task<RmpMessage?> HandlePost(RmpMessage request, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
 		ValidatePostRequest(request, rmpClientContext);
@@ -1004,7 +1004,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual Task<RmpMessage?> OnAbort(RmpMessage request, ClientContext clientContext)
+	protected virtual Task<RmpMessage?> HandleAbort(RmpMessage request, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
 
@@ -1032,7 +1032,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The client that sent the message.</param>
 	/// <returns>An optional response message for the client.</returns>
-	protected virtual Task<RmpMessage?> OnProgress(RmpMessage request, ClientContext clientContext)
+	protected virtual Task<RmpMessage?> HandleProgress(RmpMessage request, ClientContext clientContext)
 	{
 		var rmpClientContext = (RmpClientContext)clientContext;
 
@@ -1135,7 +1135,7 @@ public class RmpRouter : IAsyncDisposable
 		// Handle simulated request message
 		using (abortCancellationToken.Register(() =>
 		{
-			// There is no entry before OnPost has added it, after it has released the post, or
+			// There is no entry before HandlePost has added it, after it has released the post, or
 			// when the post item was discarded
 			if (!confirm)
 				return;
@@ -1152,7 +1152,7 @@ public class RmpRouter : IAsyncDisposable
 			}
 		}))
 		{
-			var response = await OnPost(request, clientContext).ConfigureAwait(false);
+			var response = await HandlePost(request, clientContext).ConfigureAwait(false);
 			if (response != null)
 				response.Id = null;
 			return response;
@@ -1478,18 +1478,18 @@ public class RmpRouter : IAsyncDisposable
 	/// <param name="clientContext">The client connection.</param>
 	/// <returns>The handshake confirmation for the client; and an identity to assign to the
 	///   connection, if authenticated.</returns>
-	protected virtual Task<(string Confirmation, IIdentity? Identity)> OnClientHandshake(
+	protected virtual Task<(string Confirmation, IIdentity? Identity)> ValidateClientHandshake(
 		RmpHandshakeData handshakeData, ClientContext clientContext)
 	{
 		return Task.FromResult<(string, IIdentity?)>(default);
 	}
 
-	private Task<(string Confirmation, IIdentity? Identity)> OnClientHandshakeInternal(
+	private Task<(string Confirmation, IIdentity? Identity)> ValidateClientHandshakeInternal(
 		RmpHandshakeData handshakeData, ClientContext clientContext)
 	{
 		if (clientContext.Connection is LoopbackConnection)
 			return Task.FromResult<(string, IIdentity?)>(("OK", null));
-		return OnClientHandshake(handshakeData, clientContext);
+		return ValidateClientHandshake(handshakeData, clientContext);
 	}
 
 	/// <summary>
@@ -1506,7 +1506,7 @@ public class RmpRouter : IAsyncDisposable
 	/// <remarks>
 	/// The base method does nothing and does not need to be called from derived classes.
 	/// </remarks>
-	protected virtual void OnClientObserving(
+	protected virtual void PrepareObservation(
 		ClientContext clientContext, string topic, DateTime? startTime, int startCount)
 	{
 	}

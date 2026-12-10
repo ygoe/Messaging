@@ -110,7 +110,7 @@ public sealed class MessagingCoreShouldFailTo
 	/// </summary>
 	private sealed class ThrowingRouter(Exception exception) : RmpRouter
 	{
-		protected override Task<RmpMessage?> OnPing(
+		protected override Task<RmpMessage?> HandlePing(
 			RmpMessage request,
 			ClientContext clientContext) =>
 			throw exception;

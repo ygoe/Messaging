@@ -64,7 +64,7 @@ public class MyRouter : RmpRouter
 	/// <param name="connection">The client connection.</param>
 	/// <returns>The handshake confirmation for the client; and the authenticated identity, if
 	///   any.</returns>
-	protected override async Task<(string, IIdentity?)> OnClientHandshake(
+	protected override async Task<(string, IIdentity?)> ValidateClientHandshake(
 		RmpHandshakeData handshakeData, ClientContext connection)
 	{
 		await Task.CompletedTask;

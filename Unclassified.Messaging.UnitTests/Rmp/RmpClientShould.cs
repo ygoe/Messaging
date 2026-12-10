@@ -354,10 +354,10 @@ public sealed partial class RmpClientShould
 		/// </summary>
 		public int? ReceivedTimeout { get; private set; }
 
-		protected override Task<RmpMessage?> OnPost(RmpMessage request, ClientContext clientContext)
+		protected override Task<RmpMessage?> HandlePost(RmpMessage request, ClientContext clientContext)
 		{
 			ReceivedTimeout = request.Timeout;
-			return base.OnPost(request, clientContext);
+			return base.HandlePost(request, clientContext);
 		}
 	}
 }

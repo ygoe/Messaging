@@ -438,7 +438,7 @@ public sealed partial class RmpClientShould
 			}
 		}
 
-		protected override Task OnConnection(ConnectionState state, ClientContext clientContext)
+		protected override Task HandleConnection(ConnectionState state, ClientContext clientContext)
 		{
 			if (state == ConnectionState.Connected)
 			{
@@ -447,10 +447,10 @@ public sealed partial class RmpClientShould
 					connectedClients.Add(clientContext);
 				}
 			}
-			return base.OnConnection(state, clientContext);
+			return base.HandleConnection(state, clientContext);
 		}
 
-		protected override async Task<IMessage?> OnRequest(
+		protected override async Task<IMessage?> HandleRequest(
 			IMessage message,
 			ClientContext clientContext)
 		{
@@ -478,7 +478,7 @@ public sealed partial class RmpClientShould
 			}
 			if (isFailing)
 				return FailRestore(clientContext);
-			var response = await base.OnRequest(message, clientContext);
+			var response = await base.HandleRequest(message, clientContext);
 			lock (sync)
 			{
 				if (IsReconnected(clientContext))

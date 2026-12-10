@@ -406,10 +406,10 @@ public sealed partial class RmpRouterShould
 	{
 		public ConcurrentQueue<string?> ReceivedUsers { get; } = new();
 
-		protected override Task<RmpMessage?> OnPost(RmpMessage request, ClientContext clientContext)
+		protected override Task<RmpMessage?> HandlePost(RmpMessage request, ClientContext clientContext)
 		{
 			ReceivedUsers.Enqueue(request.User);
-			return base.OnPost(request, clientContext);
+			return base.HandlePost(request, clientContext);
 		}
 	}
 }

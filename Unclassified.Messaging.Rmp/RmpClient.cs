@@ -142,7 +142,7 @@ public class RmpClient : IAsyncDisposable
 		client = new MessagingCore(
 			new RmpClientContextFactory(),
 			serializerFactory,
-			requestHandler: OnRequest,
+			requestHandler: HandleRequest,
 			connectionHandler: HandleConnection,
 			sendHandler: HandleDataSent,
 			receiveHandler: HandleDataReceived,
@@ -1008,18 +1008,18 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="message">The request message.</param>
 	/// <param name="clientContext">The connection to the router.</param>
 	/// <returns>An optional response message for the router.</returns>
-	protected virtual async Task<IMessage?> OnRequest(IMessage message, ClientContext? clientContext)
+	protected virtual async Task<IMessage?> HandleRequest(IMessage message, ClientContext? clientContext)
 	{
 		var rmpMessage = (RmpMessage)message;
 		logger?.LogInformation("Received {Message}", rmpMessage);
 		return rmpMessage.Action switch
 		{
 			null or "" => new RmpMessage(),
-			RmpMessage.Actions.Watchdog => await OnWatchdog(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
-			RmpMessage.Actions.Post => await OnPost(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
-			RmpMessage.Actions.Abort => await OnAbort(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
-			RmpMessage.Actions.Progress => await OnProgress(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
-			RmpMessage.Actions.Init => await OnInit(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Watchdog => await HandleWatchdog(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Post => await HandlePost(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Abort => await HandleAbort(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Progress => await HandleProgress(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
+			RmpMessage.Actions.Init => await HandleInit(rmpMessage, (RmpClientContext)clientContext!).ConfigureAwait(false),
 			_ => throw new NotImplementedException($"Action \"{rmpMessage.Action}\" not implemented."),
 		};
 	}
@@ -1034,7 +1034,7 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The connection to the router.</param>
 	/// <returns>An optional response message for the router.</returns>
-	protected virtual Task<RmpMessage?> OnWatchdog(RmpMessage request, ClientContext clientContext)
+	protected virtual Task<RmpMessage?> HandleWatchdog(RmpMessage request, ClientContext clientContext)
 	{
 		if (request.Interval == null)
 			throw new ArgumentException("Missing interval.");
@@ -1052,7 +1052,7 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The connection to the router.</param>
 	/// <returns>An optional response message for the router.</returns>
-	protected virtual async Task<RmpMessage?> OnPost(RmpMessage request, ClientContext clientContext)
+	protected virtual async Task<RmpMessage?> HandlePost(RmpMessage request, ClientContext clientContext)
 	{
 		if (string.IsNullOrWhiteSpace(request.Topic))
 			throw new ArgumentException("Missing topic.");
@@ -1069,7 +1069,7 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The connection to the router.</param>
 	/// <returns>An optional response message for the router.</returns>
-	protected virtual Task<RmpMessage?> OnAbort(RmpMessage request, ClientContext clientContext)
+	protected virtual Task<RmpMessage?> HandleAbort(RmpMessage request, ClientContext clientContext)
 	{
 		if (request.PostId == null)
 			throw new ArgumentException("Missing post ID.");
@@ -1090,7 +1090,7 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The connection to the router.</param>
 	/// <returns>An optional response message for the router.</returns>
-	protected virtual Task<RmpMessage?> OnProgress(RmpMessage request, ClientContext clientContext)
+	protected virtual Task<RmpMessage?> HandleProgress(RmpMessage request, ClientContext clientContext)
 	{
 		if (request.PostId == null)
 			throw new ArgumentException("Missing post ID.");
@@ -1113,7 +1113,7 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="request">The request message.</param>
 	/// <param name="clientContext">The connection to the router.</param>
 	/// <returns>An optional response message for the router.</returns>
-	protected virtual async Task<RmpMessage?> OnInit(RmpMessage request, ClientContext clientContext)
+	protected virtual async Task<RmpMessage?> HandleInit(RmpMessage request, ClientContext clientContext)
 	{
 		if (string.IsNullOrWhiteSpace(request.Topic))
 			throw new ArgumentException("Missing topic.");
