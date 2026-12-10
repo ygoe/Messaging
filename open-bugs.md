@@ -21,7 +21,7 @@ How to work on an entry:
   notes; apply it without asking again. Where the decision and the notes differ, the decision
   applies.
 
-## 20: An unobserve during the restore of the observation does not stop its restore [skipped]
+## 20: An unobserve during the restore of the observation does not stop its restore
 
 - **Area:** `RmpClient.RestoreObservations`, `RmpClient.Unobserve`, `restoreObservations` and
   `unobserve` in `rmp-client.js`
@@ -52,6 +52,17 @@ awaiting the first request, and by not changing observations until the restore a
 done. Once done, remove this entry.
 
 - Behaviour of `RestoreObservations`, `Unobserve` and their JS counterparts stays unchanged.
+- The existing property `public Task Connected` of `RmpClient` (completes when the handshake is
+  complete) is renamed to `ConnectedTask`, so that the event can take the name `Connected`; a
+  deliberate breaking change of the public API. `JsonRpcClient.Connected` (same meaning) gets the
+  same rename to `ConnectedTask`, so that both clients stay alike. Behaviour and doc comments of
+  both properties stay as they are, apart from a `<remarks>` on `RmpClient.ConnectedTask` that it
+  completes at the handshake, before the restore of the observations, and that the `Connected`
+  event marks the restore being done. Update every caller: `DemoApp/Program.cs`,
+  `TestSupport/LoopbackTcp.cs`, `RmpClientShould.cs`, `RmpRouterShould.cs`,
+  `MessagingCoreShouldFailTo.cs` and any other use the build finds, and the examples and
+  descriptions in `Unclassified.Messaging.Rmp/README.md`, `Unclassified.Messaging.JsonRpc/README.md`
+  and the root `README.md` where they name the property.
 - New public event of `RmpClient`, mirroring `onConnect` of `rmp-client.js`:
   `public event EventHandler<RmpClientConnectedEventArgs>? Connected`, raised through a private
   `RaiseConnected` after every completed handshake once the restore of the observations is done
@@ -82,26 +93,3 @@ done. Once done, remove this entry.
     `rmp-client.js` say the same with `onConnect`.
   - `Unclassified.Messaging.Rmp/README.md`: the same rule where it describes the restore after a
     reconnect, and the new `Connected` event where it describes the .NET client.
-
-**Skipped:** the decided event name collides with an existing public member. `RmpClient` already
-has the property `public Task Connected`, which completes when the handshake of a connection is
-complete (before the restore), and a class cannot have an event and a property of the same name
-(CS0102). The property is used in `DemoApp/Program.cs` (4 times), in the example of
-`Unclassified.Messaging.Rmp/README.md`, in `TestSupport/LoopbackTcp.cs`, `RmpClientShould.cs`,
-`RmpRouterShould.cs` and `MessagingCoreShouldFailTo.cs`, and `JsonRpcClient` has a property
-`Task Connected` of the same meaning (documented in `Unclassified.Messaging.JsonRpc/README.md`).
-The choice:
-
-- Rename or replace the property (e.g. `Task ConnectedTask` or a method `WaitConnected()`) and add
-  the event as decided: a breaking change of the public API of `RmpClient`, with all callers and
-  the README example updated; `JsonRpcClient.Connected` then either gets the same rename for
-  consistency (a second breaking change) or keeps its name and differs from `RmpClient`.
-- Keep the property and give the event another name (e.g. `Restored`, `ConnectionRestored` or
-  `Ready`, with `RmpClientConnectedEventArgs` renamed to match or kept): no breaking change, but
-  the event no longer mirrors the name `onConnect` of `rmp-client.js`, and the property
-  `Connected` and the event mean different points in time (handshake complete versus restore
-  done), which the documentation then has to tell apart.
-
-The rest of the decision (documentation of the race in `RmpClient`, `rmp-client.js` and the
-README, the arguments `IsReconnected` and `IsRestored`, raising from `OnConnection` for `Restored`
-and `PartiallyRestored`, and the tests) is not affected by the choice.
