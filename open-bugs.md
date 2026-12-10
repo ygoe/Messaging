@@ -42,40 +42,43 @@ Notes for the fix: `Unobserve` by topic could also remove desired observations o
 handle is not set yet, or the restore could check whether an unobserve of the topic happened since
 it sent the request.
 
-**Decision:** remove by topic, never re-add on restore, and undo a restore at the router that came
-after the unobserve. No protocol change; the same change goes into `RmpClient` and `rmp-client.js`.
+**Decision:** not fixed; the race is intended behaviour and gets documented, and the .NET client
+gets an event that tells the application when the restore is done. The expectation above does not
+apply. The race is one case of a general one: an `Observe` and an `Unobserve` of the same topic
+that overlap, also both sent by the application, can leave the desired observations and the router
+disagreeing, because the continuations of their responses run asynchronously in any order. The
+client does not serialize overlapping contradicting requests; the application avoids the overlap by
+awaiting the first request, and by not changing observations until the restore after a reconnect is
+done. Once done, remove this entry.
 
-- The router keeps at most one observation per exact topic string per connection
-  (`RmpClientContext.Observe`/`Unobserve`), so removing desired observations by topic drops no other
-  observation.
-- `Unobserve(string topic)` (and `unobserve` with a string in JS): after the response, it also
-  removes every desired observation whose `Topic` equals the requested topic exactly, whatever its
-  handle, besides the removal by `response.Handle`. This also covers a response without a handle,
-  where the router had no observation yet. `Unobserve(int handle)` stays as it is: a handle of an
-  earlier connection is out of scope here.
-- The restore of an observation (`RestoreObservation`, `restoreObservation`) no longer calls
-  `SetDesiredObservation` for an observation that has left `desiredObservations` while its observe
-  request was in flight. Under the lock it sets the new handle only if the observation is still in
-  the list, and it never adds it again. Split it from `SetDesiredObservation` (e.g. a
-  `TrySetRestoredObservationHandle` that returns whether the observation is still desired), so that
-  `Observe` keeps adding new observations as before.
-- If the observation was removed during its restore and the response has a handle, the restore
-  sends `Unobserve(handle)` with that handle, unless a desired observation now holds that handle
-  (the application has observed the topic again in the meantime). The response removes the post
-  handler that the restore registered again. If the router has already dropped the observation,
-  the response just has `Removed` false. The restore of this observation then counts as restored
-  for `Restored`/`PartiallyRestored`. An exception of this unobserve is logged like a failed
-  restore, and the observation stays removed from the desired list.
-- Tests, in `RmpClientShould.Restore.cs` over TCP, with the router class there extended to hold the
-  observe request of a given topic, on its restore, until the test releases it:
-  - `NotRestoreObservationUnobservedDuringItsRestore`: observe a topic, reconnect, unobserve it while
-    its restore is held, release the restore, reconnect again, and check that the router gets no
-    observe request of the topic on the second reconnect.
-  - `UnobserveObservationRestoredAfterItsUnobserve`: hold the restore until the router has processed
-    the application's unobserve of the topic, release it, and check that the router ends without an
-    observation of the topic (`IsObserving` false) and a post to the topic reaches no handler.
-  - The JS change gets no test; the repository has no JS test infrastructure.
-- Documentation: the `<remarks>` of `Unobserve(string topic)` and the JS header comment of
-  `unobserve` say that an unobserve by topic also stops a pending restore of the observation.
-  `Unclassified.Messaging.Rmp/README.md` gets a sentence where it describes the restore after a
-  reconnect, if it describes the restore of observations.
+- Behaviour of `RestoreObservations`, `Unobserve` and their JS counterparts stays unchanged.
+- New public event of `RmpClient`, mirroring `onConnect` of `rmp-client.js`:
+  `public event EventHandler<RmpClientConnectedEventArgs>? Connected`, raised through a private
+  `RaiseConnected` after every completed handshake once the restore of the observations is done
+  (also on the first connection, where there is nothing to restore). `RmpClientConnectedEventArgs`
+  (in `RmpClient.cs` below the class, as the file rules for small types say) has
+  `bool IsReconnected` (an earlier connection of this client had completed its handshake, like
+  `reconnected` in JS) and `bool IsRestored` (every desired observation was restored, true when
+  there were none, like `restored` in JS). Raise it from `OnConnection` for the states `Restored`
+  and `PartiallyRestored`, which `RestoreObservations` already passes there. An exception of a
+  handler is caught and logged (`"Connected event handler failed"`-style message template) and does
+  not affect the connection. Track `IsReconnected` with a field set on the first completed
+  handshake.
+- Tests in `RmpClientShould.Restore.cs` over TCP (a reconnect is needed), awaiting the event with a
+  `TaskCompletionSource` and `WaitAsync` timeout:
+  - `RaiseConnectedAfterRestoringObservations`: observe a topic, force a reconnect, and check that
+    `Connected` arrives with `IsReconnected` and `IsRestored` true and that the router already has
+    the restored observation of the topic when the event is raised.
+  - `RaiseConnectedNotRestoredWhenRouterRejectsRestore`: with `FailFirstRestore(topic, isRejected:
+    true)` of the router class there, check that `Connected` arrives with `IsRestored` false.
+  - The first connection gives `IsReconnected` false; a `[DataRow]` of the first test or an own test
+    `RaiseConnectedOnFirstConnection`, as the fixer finds fits the one-behaviour rule.
+- Documentation:
+  - `<remarks>` of `Observe`, `ObserveExists`, `Unobserve` (both) and `UnobserveExists` in
+    `RmpClient`: overlapping observe and unobserve requests of the same topic, including the
+    automatic restore after a reconnect, end in an undefined state; await a request before sending
+    a contradicting one, and change observations after a reconnect only once `Connected` was raised.
+  - The header comments of `observe`, `observeExists`, `unobserve` and `unobserveExists` in
+    `rmp-client.js` say the same with `onConnect`.
+  - `Unclassified.Messaging.Rmp/README.md`: the same rule where it describes the restore after a
+    reconnect, and the new `Connected` event where it describes the .NET client.
