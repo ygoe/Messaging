@@ -686,7 +686,7 @@
 			let promise = sendWithResponse(message);
 			promise.then(response => {
 				if (isSet(response.handle)) {
-					let index = desiredObservations.findIndex(o => o.handle == response.handle);
+					let index = desiredObservations.findIndex(o => o.handle === response.handle);
 					if (index >= 0)
 						desiredObservations.splice(index, 1);
 				}
@@ -1577,65 +1577,65 @@
 				let c = data[i];
 				switch (c) {
 					case "{":
-						if (top != "\"" && top != "'" && top != "\\") {
+						if (top !== "\"" && top !== "'" && top !== "\\") {
 							stack.push("{");   // begin object
 						}
 						break;
 					case "}":
-						if (top == "{") {
+						if (top === "{") {
 							stack.pop();   // end object
-							if (stack.length == 0)
+							if (stack.length === 0)
 								return i + 1;   // complete object
 						}
 						break;
 					case "[":
-						if (top != "\"" && top != "'" && top != "\\") {
+						if (top !== "\"" && top !== "'" && top !== "\\") {
 							stack.push("[");   // begin array
 						}
 						break;
 					case "]":
-						if (top == "[") {
+						if (top === "[") {
 							stack.pop();   // end array
-							if (stack.length == 0)
+							if (stack.length === 0)
 								return i + 1;   // complete array
 						}
 						break;
 					case "\"":
-						if (top == "\"") {
+						if (top === "\"") {
 							stack.pop();   // end string
-							if (stack.length == 0)
+							if (stack.length === 0)
 								return i + 1;   // complete string
 						}
-						else if (top == "\\") {
+						else if (top === "\\") {
 							stack.pop();   // end escape sequence
 						}
-						else if (top != "'") {
+						else if (top !== "'") {
 							stack.push("\"");   // begin string
 						}
 						break;
 					case "'":
-						if (top == "'") {
+						if (top === "'") {
 							stack.pop();   // end string
-							if (stack.length == 0)
+							if (stack.length === 0)
 								return i + 1;   // complete string
 						}
-						else if (top == "\\") {
+						else if (top === "\\") {
 							stack.pop();   // end escape sequence
 						}
-						else if (top != "\"") {
+						else if (top !== "\"") {
 							stack.push("'");   // begin string
 						}
 						break;
 					case "\\":
-						if (top == "\"" || top == "'") {
+						if (top === "\"" || top === "'") {
 							stack.push("\\");   // begin escape sequence
 						}
-						else if (top == "\\") {
+						else if (top === "\\") {
 							stack.pop();   // end escape sequence
 						}
 						break;
 					default:
-						if (top == "\\") {
+						if (top === "\\") {
 							stack.pop();   // end escape sequence
 						}
 						break;
