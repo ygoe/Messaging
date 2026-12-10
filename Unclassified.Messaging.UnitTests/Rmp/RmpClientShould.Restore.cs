@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Unclassified.Messaging.Abstractions;
 using Unclassified.Messaging.Infrastructure;
@@ -245,6 +246,82 @@ public sealed partial class RmpClientShould
 	}
 
 	/// <summary>
+	/// Checks that <see cref="RmpClient.Connected"/> is raised on the first connection, as not
+	/// reconnected and with nothing to restore.
+	/// </summary>
+	[TestMethod]
+	public async Task RaiseConnectedOnFirstConnection()
+	{
+		await using var router = new RequestRecordingRouter();
+		int port = StartLoopbackServer(router);
+		await using var client = new RmpClient();
+		var connectedEvents = Channel.CreateUnbounded<RmpClientConnectedEventArgs>();
+		client.Connected += (sender, args) => connectedEvents.Writer.TryWrite(args);
+
+		await ConnectLoopbackClient(client, port, TestContext.CancellationToken);
+		var connectedArgs = await ReadNext(connectedEvents);
+
+		Assert.IsFalse(connectedArgs.IsReconnected);
+		Assert.IsTrue(connectedArgs.IsRestored);
+	}
+
+	/// <summary>
+	/// Checks that <see cref="RmpClient.Connected"/> is raised after a reconnect once the router has
+	/// handled the restored observation.
+	/// </summary>
+	[TestMethod]
+	public async Task RaiseConnectedAfterRestoringObservations()
+	{
+		await using var router = new RequestRecordingRouter();
+		int port = StartLoopbackServer(router);
+		await using var client = new RmpClient();
+		var connectedEvents = Channel.CreateUnbounded<(
+			RmpClientConnectedEventArgs Args,
+			bool IsRestoreHandled)>();
+		client.Connected += (sender, args) =>
+		{
+			bool isRestoreHandled = router
+				.WaitForRequestAfterReconnect(request => request.Topic == "test.1")
+				.IsCompleted;
+			connectedEvents.Writer.TryWrite((args, isRestoreHandled));
+		};
+		await ConnectLoopbackClient(client, port, TestContext.CancellationToken);
+		await ReadNext(connectedEvents);
+		await client.Observe("test.1", cancellationToken: TestContext.CancellationToken);
+
+		router.DropClientConnections();
+		var (connectedArgs, isRestoreHandled) = await ReadNext(connectedEvents);
+
+		Assert.IsTrue(connectedArgs.IsReconnected);
+		Assert.IsTrue(connectedArgs.IsRestored);
+		Assert.IsTrue(isRestoreHandled);
+	}
+
+	/// <summary>
+	/// Checks that <see cref="RmpClient.Connected"/> is raised after a reconnect as not restored when
+	/// the router answers the restore of an observation with an error.
+	/// </summary>
+	[TestMethod]
+	public async Task RaiseConnectedNotRestoredWhenRouterRejectsRestore()
+	{
+		await using var router = new RequestRecordingRouter();
+		int port = StartLoopbackServer(router);
+		await using var client = new RmpClient();
+		var connectedEvents = Channel.CreateUnbounded<RmpClientConnectedEventArgs>();
+		client.Connected += (sender, args) => connectedEvents.Writer.TryWrite(args);
+		await ConnectLoopbackClient(client, port, TestContext.CancellationToken);
+		await ReadNext(connectedEvents);
+		await client.Observe("test.1", cancellationToken: TestContext.CancellationToken);
+		router.FailFirstRestore("test.1", isRejected: true);
+
+		router.DropClientConnections();
+		var connectedArgs = await ReadNext(connectedEvents);
+
+		Assert.IsTrue(connectedArgs.IsReconnected);
+		Assert.IsFalse(connectedArgs.IsRestored);
+	}
+
+	/// <summary>
 	/// Asserts that a restored time is later than the original time by about the reconnect delay.
 	/// </summary>
 	private static void AssertShiftedByReconnect(DateTime originalTime, DateTime? restoredTime)
@@ -267,6 +344,15 @@ public sealed partial class RmpClientShould
 		isExistence ?
 			client.ObserveExists(topic, autoRestore, cancellationToken: cancellationToken) :
 			client.Observe(topic, autoRestore: autoRestore, cancellationToken: cancellationToken);
+
+	/// <summary>
+	/// Waits for the next item that is written to a channel.
+	/// </summary>
+	private async Task<T> ReadNext<T>(Channel<T> channel) =>
+		await channel.Reader
+			.ReadAsync(TestContext.CancellationToken)
+			.AsTask()
+			.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 	/// <summary>
 	/// Returns the topic of a request, or its existence topic.

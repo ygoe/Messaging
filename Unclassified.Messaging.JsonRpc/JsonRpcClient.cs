@@ -43,7 +43,7 @@ public class JsonRpcClient : IAsyncDisposable
 	/// <summary>
 	/// Gets a <see cref="Task"/> that completes when the client is connected.
 	/// </summary>
-	public Task Connected => client.ClientConnected;
+	public Task ConnectedTask => client.ClientConnected;
 
 	/// <summary>
 	/// Sends a request message to the server and returns the response message.

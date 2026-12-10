@@ -31,7 +31,7 @@ internal static class LoopbackTcp
 		where TClient : RmpClient
 	{
 		client.ConnectTcp(IPAddress.Loopback.ToString(), port);
-		await client.Connected.WaitAsync(TestTiming.WaitLimit, cancellationToken);
+		await client.ConnectedTask.WaitAsync(TestTiming.WaitLimit, cancellationToken);
 		return client;
 	}
 }

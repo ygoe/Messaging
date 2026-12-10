@@ -23,7 +23,7 @@ using System.Text.Json.Nodes;
 using Unclassified.Messaging.JsonRpc;
 
 await using var client = new JsonRpcClient("localhost", 5000);
-await client.Connected;
+await client.ConnectedTask;
 
 JsonNode? sum = await client.Send("add", new JsonArray(1, 2));
 await client.Notify("log", new JsonObject { ["text"] = "Hello" });

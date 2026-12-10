@@ -84,7 +84,7 @@ public sealed class MessagingCoreShouldFailTo
 			(Exception)Activator.CreateInstance(exceptionType)!;
 		await using var router = new ThrowingRouter(exception);
 		var client = router.GetClient();
-		await client.Connected.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		await client.ConnectedTask.WaitAsync(WaitLimit, TestContext.CancellationToken);
 
 		var ex = await Assert.ThrowsExactlyAsync<RemoteException>(
 			() => client.Ping(cancellationToken: TestContext.CancellationToken));

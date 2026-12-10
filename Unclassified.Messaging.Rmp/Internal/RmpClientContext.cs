@@ -39,6 +39,12 @@ internal class RmpClientContext : ClientContext
 
 	public bool AddToTopicBuffer { get; set; } = true;
 
+	/// <summary>
+	/// Gets or sets a value indicating whether an earlier connection of the <see cref="RmpClient"/>
+	/// had completed its handshake before this one; used on the client side only.
+	/// </summary>
+	internal bool IsReconnected { get; set; }
+
 	#region Post properties
 
 	/// <summary>

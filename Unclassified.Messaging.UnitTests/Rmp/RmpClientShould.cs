@@ -40,7 +40,7 @@ public sealed partial class RmpClientShould
 			time: now.AddSeconds(-1),
 			cancellationToken: TestContext.CancellationToken);
 		var client = router.GetClient();
-		await client.Connected.WaitAsync(WaitLimit, TestContext.CancellationToken);
+		await client.ConnectedTask.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		var historyItems = new TaskCompletionSource<IReadOnlyList<PostItem>>(
 			TaskCreationOptions.RunContinuationsAsynchronously);
 

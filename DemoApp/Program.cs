@@ -74,7 +74,7 @@ public class Program
 						//logger.LogInformation(url);
 						client.ConnectWebSocket(url);
 					}
-					var connectedTask = client.Connected;
+					var connectedTask = client.ConnectedTask;
 					await Task.WhenAny(connectedTask, Task.Delay(4_000));
 					if (connectedTask.IsCompleted)
 						break;
@@ -132,7 +132,7 @@ public class Program
 		var rmpLogger = new CompactConsoleLogger("rmp");
 		var client = new RmpClient(logger: rmpLogger);
 		client.ConnectWebSocket("ws://yves-nb:8000/rmp");
-		await client.Connected;
+		await client.ConnectedTask;
 
 		await client.Observe("a");
 		await client.Post("a", 1, self: true);
@@ -190,7 +190,7 @@ public class Program
 				},
 				logger: clientLogger);
 			client.ConnectTcp("127.0.0.1", 9999);
-			await client.Connected;
+			await client.ConnectedTask;
 			appLogger.LogInformation("Connected to server");
 			await Task.Delay(1000);
 
@@ -263,7 +263,7 @@ public class Program
 				},
 				logger: clientLogger);
 			client.ConnectTcp("127.0.0.1", 9999);
-			await client.Connected;
+			await client.ConnectedTask;
 			appLogger.LogInformation("Connected to server");
 			await Task.Delay(1000);
 

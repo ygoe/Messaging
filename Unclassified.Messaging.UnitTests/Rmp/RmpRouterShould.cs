@@ -336,7 +336,7 @@ public sealed partial class RmpRouterShould
 		for (int i = 0; i < count; i++)
 		{
 			await using var router = new RmpRouter();
-			await router.GetClient().Connected
+			await router.GetClient().ConnectedTask
 				.WaitAsync(WaitLimit, TestContext.CancellationToken);
 		}
 	}

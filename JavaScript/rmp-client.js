@@ -546,6 +546,11 @@
 		// Only a single handler will be set for a particular topic. Calling observe() for the same
 		// topic again with a different handler will replace the previous handler. Calling
 		// unobserve() for this topic will remove the last assigned handler.
+		//
+		// Overlapping observe and unobserve requests of the same topic, including the automatic
+		// restore after a reconnect, end in an undefined state. Await a request before sending a
+		// contradicting one, and change observations after a reconnect only once onConnect was
+		// called.
 		instance.observe = function (topic, options) {
 			if (typeof topic !== "string" || topic.trim() === "")
 				throw new Error("Missing topic.");
@@ -611,6 +616,11 @@
 		//
 		// Returns a queryable Promise resolving to the response message, or rejected with a
 		// RemoteError on an error response.
+		//
+		// Overlapping observe and unobserve requests of the same topic, including the automatic
+		// restore after a reconnect, end in an undefined state. Await a request before sending a
+		// contradicting one, and change observations after a reconnect only once onConnect was
+		// called.
 		instance.observeExists = function (topic, options) {
 			if (typeof topic !== "string" || topic.trim() === "")
 				throw new Error("Missing topic.");
@@ -659,6 +669,11 @@
 		//
 		// If a handler function was added with the corresponding observe() call, it is removed from
 		// the list after a successful router response.
+		//
+		// Overlapping observe and unobserve requests of the same topic, including the automatic
+		// restore after a reconnect, end in an undefined state. Await a request before sending a
+		// contradicting one, and change observations after a reconnect only once onConnect was
+		// called.
 		instance.unobserve = function (topicOrHandle) {
 			let message = {
 				action: actionUnobserve
@@ -688,6 +703,11 @@
 		//
 		// Returns a queryable Promise resolving to the response message, or rejected with a
 		// RemoteError on an error response.
+		//
+		// Overlapping observe and unobserve requests of the same topic, including the automatic
+		// restore after a reconnect, end in an undefined state. Await a request before sending a
+		// contradicting one, and change observations after a reconnect only once onConnect was
+		// called.
 		instance.unobserveExists = function (topic) {
 			if (typeof topic !== "string" || topic.trim() === "")
 				throw new Error("Missing topic.");

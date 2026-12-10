@@ -42,7 +42,7 @@ router.StartServer(IPAddress.IPv6Any.ToString(), 11000);
 
 await using var client = new RmpClient();
 client.ConnectTcp("localhost", 11000);
-await client.Connected;
+await client.ConnectedTask;
 
 // Receive all items posted to a topic
 await client.Observe("sensors.temperature", handler: context =>
@@ -85,6 +85,7 @@ A topic is a name like `sensors.temperature`; the router does not interpret its 
 - **Priority and exclusivity:** `priority` decides which observer receives a post for a single observer: the one with the highest priority, and among those the latest one. An `exclusive` observer must be the only observer of its topic: the router rejects it if another observer exists, and rejects any further observer. It cannot use a pattern.
 - **Authorization:** With `auth`, the observer only sees posts of clients that have this authorization, as decided by the router. Since the router does not know who posted a buffered item, such an observer gets no history: if it requests history, its handler is called once with an empty list.
 - **Reconnect:** By default, the client repeats its observe requests after a reconnect (`autoRestore`). An observation stays desired until it is unobserved: if its restore fails, e.g. because the connection drops again, the next reconnect repeats it. Only when the router answers the restored request with an error does the client drop the observation and log a warning.
+- **Overlapping requests:** The client does not serialize observe and unobserve requests of the same topic. When they overlap, including the automatic restore after a reconnect, the desired observations of the client and the observations of the router can disagree. Await a request before sending a contradicting one, and change observations after a reconnect only once the restore is done: the `Connected` event of `RmpClient`, or `onConnect` of the JavaScript client.
 
 `ObserveExists` notifies a client when an observer of a topic appears or disappears. The client restores it after a reconnect like an observation, keyed by its topic until `UnobserveExists`.
 
@@ -143,7 +144,7 @@ The in-process client bypasses the authentication and authorization checks.
 
 ## Client
 
-`RmpClient` connects with `ConnectTcp` or `ConnectWebSocket` and reconnects after a lost connection until it is disposed. `Connected` completes when the connection and its handshake are complete; a request while the client is not connected throws an `InvalidOperationException`. The constructor accepts callbacks to fill in the credentials of the handshake and to inspect the router's confirmation.
+`RmpClient` connects with `ConnectTcp` or `ConnectWebSocket` and reconnects after a lost connection until it is disposed. `ConnectedTask` completes when the connection and its handshake are complete, before the observations are restored. The `Connected` event is raised after every completed handshake once the restore of the observations is done, also on the first connection; `IsReconnected` of its arguments tells a reconnect from the first connection, and `IsRestored` whether every observation was restored. A request while the client is not connected throws an `InvalidOperationException`. The constructor accepts callbacks to fill in the credentials of the handshake and to inspect the router's confirmation.
 
 `Ping` returns the server time, and `Watchdog` makes both sides send a message at least within the interval and close the connection when the other side stays silent.
 

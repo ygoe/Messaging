@@ -53,6 +53,11 @@ public class RmpClient : IAsyncDisposable
 	/// </summary>
 	private int desiredWatchdogSendInterval;
 
+	/// <summary>
+	/// Indicates whether a connection of this client has completed its handshake.
+	/// </summary>
+	private bool hasCompletedHandshake;
+
 	private sealed class ObserveData
 	{
 		/// <summary>
@@ -197,7 +202,11 @@ public class RmpClient : IAsyncDisposable
 	/// Gets a <see cref="Task"/> that completes when the client is connected and the handshake is
 	/// complete, so the connection can be used.
 	/// </summary>
-	public Task Connected
+	/// <remarks>
+	/// The task completes at the handshake, before the observations are restored after a
+	/// reconnect. The <see cref="Connected"/> event marks the restore being done.
+	/// </remarks>
+	public Task ConnectedTask
 	{
 		get
 		{
@@ -221,6 +230,16 @@ public class RmpClient : IAsyncDisposable
 			});
 		}
 	}
+
+	/// <summary>
+	/// Occurs after every completed handshake once the restore of the observations is done, also
+	/// on the first connection, where there is nothing to restore.
+	/// </summary>
+	/// <remarks>
+	/// The event is raised on a thread pool thread. An exception of a handler is logged and does
+	/// not affect the connection.
+	/// </remarks>
+	public event EventHandler<RmpClientConnectedEventArgs>? Connected;
 
 	/// <summary>
 	/// Stops the client and disconnects from the router.
@@ -363,6 +382,11 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="cancellationToken">A cancellation token used to propagate notification that
 	///   this operation should be canceled.</param>
 	/// <returns>The response message.</returns>
+	/// <remarks>
+	/// Overlapping observe and unobserve requests of the same topic, including the automatic restore
+	/// after a reconnect, end in an undefined state. Await a request before sending a contradicting
+	/// one, and change observations after a reconnect only once <see cref="Connected"/> was raised.
+	/// </remarks>
 	public async Task<RmpMessage> Observe(
 		string topic,
 		DateTime? startTime = null,
@@ -433,6 +457,11 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="cancellationToken">A cancellation token used to propagate notification that
 	///   this operation should be canceled.</param>
 	/// <returns>The response message.</returns>
+	/// <remarks>
+	/// Overlapping observe and unobserve requests of the same topic, including the automatic restore
+	/// after a reconnect, end in an undefined state. Await a request before sending a contradicting
+	/// one, and change observations after a reconnect only once <see cref="Connected"/> was raised.
+	/// </remarks>
 	public async Task<RmpMessage> ObserveExists(
 		string topic,
 		bool autoRestore = true,
@@ -574,6 +603,11 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="cancellationToken">A cancellation token used to propagate notification that
 	///   this operation should be canceled.</param>
 	/// <returns>The response message.</returns>
+	/// <remarks>
+	/// Overlapping observe and unobserve requests of the same topic, including the automatic restore
+	/// after a reconnect, end in an undefined state. Await a request before sending a contradicting
+	/// one, and change observations after a reconnect only once <see cref="Connected"/> was raised.
+	/// </remarks>
 	public async Task<RmpMessage> Unobserve(string topic, CancellationToken cancellationToken = default)
 	{
 		await client.ClientHandshakeComplete.ConfigureAwait(false);
@@ -607,6 +641,11 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="cancellationToken">A cancellation token used to propagate notification that
 	///   this operation should be canceled.</param>
 	/// <returns>The response message.</returns>
+	/// <remarks>
+	/// Overlapping observe and unobserve requests of the same topic, including the automatic restore
+	/// after a reconnect, end in an undefined state. Await a request before sending a contradicting
+	/// one, and change observations after a reconnect only once <see cref="Connected"/> was raised.
+	/// </remarks>
 	public async Task<RmpMessage> Unobserve(int handle, CancellationToken cancellationToken = default)
 	{
 		await client.ClientHandshakeComplete.ConfigureAwait(false);
@@ -640,6 +679,11 @@ public class RmpClient : IAsyncDisposable
 	/// <param name="cancellationToken">A cancellation token used to propagate notification that
 	///   this operation should be canceled.</param>
 	/// <returns>The response message.</returns>
+	/// <remarks>
+	/// Overlapping observe and unobserve requests of the same topic, including the automatic restore
+	/// after a reconnect, end in an undefined state. Await a request before sending a contradicting
+	/// one, and change observations after a reconnect only once <see cref="Connected"/> was raised.
+	/// </remarks>
 	public async Task<RmpMessage> UnobserveExists(string topic, CancellationToken cancellationToken = default)
 	{
 		await client.ClientHandshakeComplete.ConfigureAwait(false);
@@ -784,8 +828,19 @@ public class RmpClient : IAsyncDisposable
 				logger?.LogInformation("Connected to router");
 				break;
 			case ConnectionState.HandshakeComplete:
+				rmpClientContext.IsReconnected = hasCompletedHandshake;
+				hasCompletedHandshake = true;
 				Task.Run(() => RestoreObservations(clientContext)).Forget(logger);
 				Task.Run(RestoreWatchdog).Forget(logger);
+				break;
+			case ConnectionState.Restored:
+			case ConnectionState.PartiallyRestored:
+				RaiseConnected(
+					new RmpClientConnectedEventArgs
+					{
+						IsReconnected = rmpClientContext.IsReconnected,
+						IsRestored = state == ConnectionState.Restored
+					});
 				break;
 			case ConnectionState.Disconnected:
 				logger?.LogInformation("Disconnected from router");
@@ -802,6 +857,21 @@ public class RmpClient : IAsyncDisposable
 				break;
 		}
 		return Task.CompletedTask;
+	}
+
+	/// <summary>
+	/// Raises the <see cref="Connected"/> event and logs an exception of a handler.
+	/// </summary>
+	private void RaiseConnected(RmpClientConnectedEventArgs args)
+	{
+		try
+		{
+			Connected?.Invoke(this, args);
+		}
+		catch (Exception ex)
+		{
+			logger?.LogError(ex, "Connected event handler failed");
+		}
 	}
 
 	/// <summary>
@@ -1140,4 +1210,22 @@ public class RmpClient : IAsyncDisposable
 	public PostHandlerDelegate? PostHandler { get; set; }
 
 	#endregion Request handlers
+}
+
+/// <summary>
+/// Provides data for the <see cref="RmpClient.Connected"/> event.
+/// </summary>
+public class RmpClientConnectedEventArgs : EventArgs
+{
+	/// <summary>
+	/// Gets a value indicating whether an earlier connection of the client had completed its
+	/// handshake; false for the first connection.
+	/// </summary>
+	public bool IsReconnected { get; init; }
+
+	/// <summary>
+	/// Gets a value indicating whether every desired observation was restored; true when there
+	/// were none.
+	/// </summary>
+	public bool IsRestored { get; init; }
 }
